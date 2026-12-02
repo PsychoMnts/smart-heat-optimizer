@@ -1,0 +1,81 @@
+<p align="center">
+  <img src="custom_components/smart_heat_optimizer/brand/logo@2x.png" alt="Smart Heat Optimizer-logo, een huis met warmtegolf" width="128" height="128">
+</p>
+
+# Smart Heat Optimizer
+
+Home Assistant-integratie voor verwarmen tegen dynamische stroomprijzen. Eén rollende planning voor maximaal vier zones met een gedeelde warmtepomp. Simulatie staat standaard aan.
+
+## Installatie via HACS of Marketplace
+
+Home Assistant Core 2026.1.3 of nieuwer, met Recorder actief. Zorg dat je thermostaten, stroomprijzen en een weerentiteit met uurverwachting al beschikbaar zijn in Home Assistant.
+
+1. Open **HACS** of **Marketplace** en kies **⋮ → Aangepaste repositories** (*Custom repositories*).
+2. Voeg `https://github.com/PsychoMnts/smart-heat-optimizer` toe als type **Integratie**.
+3. Download **Smart Heat Optimizer** en herstart Home Assistant.
+4. Open **Instellingen → Apparaten en diensten → Integratie toevoegen** en zoek op **Smart Heat Optimizer**.
+
+Bij een handmatige installatie kopieer je de map `custom_components/smart_heat_optimizer` naar `/config/custom_components/`. Herstart daarna en volg stap 4. [HACS-documentatie over aangepaste repositories](https://www.hacs.xyz/docs/faq/custom_repositories/)
+
+## Configuratie stap voor stap
+
+1. **Kies zones, prijzen en weer.** Selecteer één tot vier `climate`-entiteiten met één verwarmingssetpoint, een prijssensor met tarieven per uur of kwartier en een `weather`-entiteit met een uurverwachting. Laat **Simulatiemodus** aan. [Ondersteunde gegevensbronnen](#invoer)
+2. **Stel de warmtebron en tarieven in.** Vul het maximale thermische vermogen in **kW warmte**, de COP bij 7 °C en, indien bekend, de capaciteit bij koud weer in. Kies oplopende grenzen voor goedkoop, duur en extreem, in dezelfde valuta per kWh als je contract. Reken btw en variabele toeslagen één keer mee.
+3. **Koppel optionele sensoren.** Kies een vermogenssensor en/of energieteller per buitenunit. Gebruik bij één gezamenlijke meter alleen de velden voor buitenunit 1. Je kunt ook een buitentemperatuursensor, voorspeld PV-overschot en een `input_boolean` voor handmatige pauze koppelen. [Elektriciteitsmeting en COP](#elektriciteitsmeting)
+4. **Configureer elke zone.** Kies de comforttemperatuur, de onder- en bovengrens, het veiligheidsminimum en het type warmteafgifte. Zet **Verwarmingscircuit staat altijd open** aan als een zone geen afsluitbare kraan heeft. [Voorbeeld voor Quatt Duo met Tado](#quatt-duo-met-tado)
+5. **Kies wie de warmtepomp kan starten.** Selecteer de enige bronthermostaat als je installatie zo is aangesloten. Laat het veld leeg als iedere gekozen zone de warmtepomp kan inschakelen.
+6. **Controleer de planning in simulatie.** Bekijk de planning, voorspelde temperaturen en modelbetrouwbaarheid. Als de plannen bij je woning passen, zet je simulatie uit via de opties. De integratie gebruikt comfortsetpoints totdat alle zones voldoende modelbetrouwbaarheid hebben. [Regeling en terugval](#regeling) · [Voorbeelddashboard](#dashboard)
+
+### Eerste controles
+
+| Wat zie je? | Wat controleer je? |
+| --- | --- |
+| Planning blijft leeg | De prijssensor bevat een geldig tarief voor het huidige tijdvak en de weerentiteit levert een uurverwachting. |
+| Model blijft leren | Recorder bewaart kamertemperatuur, thermostaatstatus en buitentemperatuur. Historie met en zonder warmtevraag is nodig. |
+| Kosten voor morgen zijn leeg | Open de sensorattributen voor de beschikbare kwartieren. Een dagtotaal verschijnt bij volledige prijs- en weerdekking. |
+| Gemeten verbruik toont weinig kwartieren | Controleer eenheden en Recorder-historie van alle ingestelde buitenunits. |
+
+## Quatt Duo met Tado
+
+| Zone | Comfort | Comfortgrenzen om mee te beginnen | Afgifte | Altijd open |
+| --- | ---: | ---: | --- | --- |
+| Woonkamer | 21 °C | 20,5–21,5 °C | Vloerverwarming | Ja |
+| Badkamer | 20 °C | 19,5–20,5 °C | Radiator | Nee |
+
+Stel per zone ook een veiligheidsminimum in. Kies de woonkamer als enige bronthermostaat als alleen die Tado-zone de Quatt kan inschakelen. Laat het veld leeg als beide zones de bron kunnen inschakelen. De woonkamer kan warmte blijven ontvangen zodra de bron draait. De badkamer krijgt een eigen model dat sneller warmteverlies kan leren. Stel het maximale thermische vermogen, de COP en het koudweervermogen in aan de hand van de gegevens van de installatie. Selecteer bij voorkeur ook het actuele elektrische vermogen van de warmtepomp in W of kW.
+
+## Invoer
+
+- **Stroomprijzen** · Kies een sensor met `raw_today` en `raw_tomorrow` (bijvoorbeeld de Nord Pool HACS-sensor), complete numerieke daglijsten in `today` en `tomorrow`, of tijdstempelrecords in `data`, `prices`, `forecast`, `prices_today` of `prices_tomorrow`. Records bevatten `start`, bij voorkeur `end`, en `price` of `value`. Gebruik ISO 8601 met UTC-offset. Zowel uur- als kwartiertarieven werken, ook op dagen met 23 of 25 uur. Een nog ontbrekende morgenprijs verkort de horizon. De stand-alone prijssensor van Nord Pool Core kan via de [voorbeeld-template](examples/nord_pool.yaml) worden aangevuld. [Nord Pool-actiedocumentatie](https://www.home-assistant.io/integrations/nordpool/)
+- **Prijsinstellingen** · Gebruik dezelfde valuta als in Home Assistant. Per MWh en herkenbare cent/kWh-eenheden worden omgerekend. Stel eventueel een vermenigvuldiger en vaste opslag in voor btw en kosten per kWh als de bron die nog niet bevat. De drie configureerbare drempels gelden na die correctie.
+- **Weer** · Kies een `weather`-entiteit die `weather.get_forecasts` voor `hourly` ondersteunt. Een eigen buitensensor is optioneel voor lokale meting en training. Laat Recorder klimaatattributen, weer of buitentemperatuur en eventueel warmtepompvermogen bewaren.
+- **Zon** · Optioneel. Een sensor kan in `forecast` intervallen met `start`, `end` en `surplus_kw` of `power_kw` aanbieden. Solcast-lijsten met `period_start` en `pv_estimate` en ISO-getimestampte `watts`-mappings worden ook gelezen. Lever waar mogelijk het overschot na huisverbruik aan. Het model waardeert verbruikte zonnestroom tegen de ingestelde terugleververgoeding. [Home Assistant-weerentiteiten](https://www.home-assistant.io/integrations/weather/)
+
+## Elektriciteitsmeting
+
+Open de integratieopties en kies per buitenunit optioneel een actuele vermogenssensor in W of kW en een cumulatieve teller in Wh of kWh. Bij de Quatt Duo kun je beide buitenunits apart meten. Eén gezamenlijke meter hoort bij buitenunit 1, zonder overlappende meting bij buitenunit 2. Het bestaande veld voor warmtepompvermogen wordt overgenomen als vermogenssensor van buitenunit 1.
+
+Per kwartier telt elk gekozen circuit één keer mee. Een bruikbare teller heeft voorrang en bij ontbrekende tellerdata gebruikt de integratie het vermogen van diezelfde unit. Bij een reset zoekt de integratie vanaf de nieuwe tellerstand verder. Onvolledige circuits, ongeldige waarden en onwaarschijnlijke sprongen worden overgeslagen. Vermogen wordt maximaal een uur doorgetrokken vanaf de laatste Recorder-meting. Tellerstappen tot een uur worden gelijkmatig verdeeld over hun meetinterval. Neem alle gekozen meters en thermostaten op in Recorder.
+
+- **Gemeten stroomverbruik vandaag en stroomkosten vandaag** · Uit volledig gedekte kwartieren sinds lokale middernacht. Kosten gebruiken de gearchiveerde variabele tarieven en zijn vóór toerekening van eigen zonnestroom. De attributen tonen hoeveel verstreken kwartieren gemeten en geprijsd zijn.
+- **Voorspeld verbruik en voorspelde kosten morgen** · Verbruik over de beschikbare planning. De kostensensor voor morgen wacht op dekking van de hele lokale dag en toont tussentijds de kosten voor de beschikbare kwartieren in de attributen. Dit werkt ook op dagen met zomer- of wintertijd. De voorspelde kosten houden rekening met optionele PV en terugleververgoeding.
+- **Geschatte besparing en modelafwijking** · De bestaande besparingssensor vergelijkt met vaste comfortsetpoints onder dezelfde omstandigheden. Het attribuut `preheat_savings` toont het verschil met een geoptimaliseerde planning zonder voorverwarming, wanneer een voorverwarmingsplan beschikbaar is. De afwijkingssensor vergelijkt opgeslagen kwartierprognoses met metingen waarbij de thermostaatsetpoints overeenkwamen, en toont ook de validatiefout van het verbruiksmodel.
+- **Gemeten COP vandaag** · Verschijnt bij een optionele sensor voor werkelijk afgegeven thermisch vermogen of cumulatieve warmteproductie. De warmtemeter moet dezelfde installatie dekken als de elektriciteitsmeters. COP is de verhouding tussen gemeten warmte en stroom in gezamenlijk gedekte kwartieren.
+
+De integratie traint het elektrische model opnieuw op Recorder-data en gebruikt buitentemperatuur, kamertemperaturen, setpoints, opwarmsnelheid en het geschatte bronvermogen. Het model wordt gebruikt zodra het de bestaande COP-schatting verslaat op apart gehouden metingen. Tot die tijd blijft de eerdere regeling actief. Met een gevalideerd verbruiksmodel krijgt voorverwarmen alleen voorrang als het over de planning geld bespaart. De twee doorgerekende plannen gebruiken dezelfde thermische modellen, inclusief extra warmteverlies bij hogere temperaturen.
+
+## Regeling
+
+De integratie herberekent elk kwartier en bij bijgewerkte tarieven. Ze gebruikt alleen bestaande Home Assistant-entiteiten en lokale Recorder-data. Het 2R2C-model leert warmteverlies, effectieve thermische massa en afgiftevertraging. Als onderlinge temperatuurverschillen voldoende variëren, kan het ook warmteoverdracht leren. Het gebruikt tot tien dagen historie en verlangt afzonderlijke perioden met en zonder verwarming. Voorspellingen komen in simulatie al beschikbaar met startwaarden. Actieve optimalisatie begint zodra alle zones minimaal 45% modelbetrouwbaarheid halen. Bij weinig gegevens of een probleem met verplichte invoer gelden de gewone comfortsetpoints op bereikbare thermostaten.
+
+Bij extreme tarieven verlaagt de regeling alle meegegeven setpoints zodat ze geen warmte vragen. Zodra een zone tegen de veiligheidsgrens komt, krijgt comfortregeling voorrang. De Quatt blijft zijn eigen compressor, bijverwarming, vorstbeveiliging en tapwater regelen. De integratie gebruikt alleen `climate.set_temperature`, in verwarmingsmodus of een automatische modus met één verwarmingssetpoint. Tado kan zo’n setpoint als tijdelijke of handmatige overlay behandelen, afhankelijk van de Tado-instellingen. Verwarmingsmodi en Tado-schema’s worden door Smart Heat Optimizer niet gewijzigd.
+
+De minimale tijd tussen setpointwijzigingen geldt voor reguliere optimalisatie. Een extreme prijspauze, veiligheid of comfortterugval kan die wachttijd doorbreken. Een handmatig gewijzigd setpoint blijft staan voor de ingestelde override-duur. Tijdens die automatische pauze gaan de overige zones terug naar comfort. Voor een open einde kies je een `input_boolean`-helper. Aanzetten pauzeert alle setpointwijzigingen onmiddellijk, met behoud van de dan actuele instellingen. Uitzetten hervat de regeling. Het wisselen naar simulatie of het verwijderen van de integratie zet optimizer-setpoints eerst terug naar comfort, voor zover ze bereikbaar en onder beheer zijn.
+
+## Dashboard
+
+Gebruik [het Lovelace-voorbeeld](examples/dashboard.yaml) als YAML-dashboard of kopieer de kaarten naar een bestaand dashboard. Pas de entiteit-ID’s aan de namen en taal van je installatie aan. De planning toont de besluitreden, de verwachte temperaturen en het setpoint per zone. Thermische autonomie schat hoelang een zone zonder bronwarmte boven de onderste comfortgrens blijft, begrensd door de beschikbare horizon. Besparing vergelijkt de voorspelde kosten met constant comfort gedurende dezelfde horizon. De waarde is een modelschatting en kan negatief zijn als comfort zwaarder weegt.
+
+## Ontwikkeling
+
+Installeer Home Assistant Core, `pytest`, `pytest-asyncio` en `ruff` in een aparte virtualenv. Voer `python -m pytest`, `ruff check .` en `ruff format --check .` uit. De integratie heeft geen eigen runtime-dependencies. Architectuurkeuzes staan in [AGENTS.md](AGENTS.md).

@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verwarming en voorspellingen koppelen",
+        "description": "Selecteer de Home Assistant-entiteiten voor de gedeelde warmtebron.",
+        "data": {
+          "climate_entities": "Verwarmingszones (1–4)",
+          "price_entity": "Sensor voor stroomtarieven",
+          "weather_entity": "Weerentiteit met uurverwachting",
+          "outdoor_entity": "Sensor voor buitentemperatuur",
+          "power_entity": "Buitenunit 1: elektrisch vermogen (W of kW)",
+          "solar_entity": "Sensor voor zonnestroomoverschot",
+          "override_entity": "Schakelaar voor handmatige override",
+          "simulation": "Simulatiemodus",
+          "cheap_price": "Laag tarief (valuta/kWh)",
+          "high_price": "Hoog tarief (valuta/kWh)",
+          "extreme_price": "Extreem tarief (valuta/kWh)",
+          "min_change_minutes": "Tijd tussen setpointwijzigingen (min)",
+          "override_minutes": "Pauze na handmatige setpointwijziging (min)",
+          "thermal_kw": "Maximaal thermisch vermogen (kW)",
+          "cop_at_7": "COP bij 7 °C",
+          "cop_slope": "COP-verandering per °C",
+          "aux_below": "Buitentemperatuurgrens voor bijverwarming (°C)",
+          "cold_capacity_fraction": "Aandeel compressorvermogen bij −10 °C",
+          "export_price": "Terugleververgoeding (valuta/kWh)",
+          "price_multiplier": "Vermenigvuldigingsfactor stroomtarief",
+          "price_offset": "Vaste tariefopslag (valuta/kWh)",
+          "energy_entity": "Buitenunit 1: cumulatief stroomverbruik (Wh of kWh)",
+          "power_entity_2": "Buitenunit 2: elektrisch vermogen (W of kW)",
+          "energy_entity_2": "Buitenunit 2: cumulatief stroomverbruik (Wh of kWh)",
+          "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)"
+        },
+        "data_description": {
+          "price_entity": "Selecteer een tariefsensor met prijsreeksen voor vandaag en morgen.",
+          "simulation": "Bekijk regelbeslissingen zonder thermostaatsetpoints te wijzigen.",
+          "outdoor_entity": "Optioneel. Standaard levert de weerentiteit de buitenhistorie.",
+          "power_entity": "Gebruik bij een gezamenlijke vermogensmeter alleen buitenunit 1.",
+          "solar_entity": "Optioneel. Gebruik het verwachte overschot dat de warmtepomp kan benutten.",
+          "override_entity": "Optioneel. Selecteer een schakelaarhelper om de regeling te pauzeren.",
+          "energy_entity": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
+          "power_entity_2": "Gebruik dit veld alleen voor een afzonderlijk elektrisch circuit.",
+          "energy_entity_2": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
+          "thermal_entity": "Optioneel. Gebruik voor gemeten COP een warmtemeter die dezelfde installatie dekt als de stroommeters."
+        }
+      },
+      "zone": {
+        "title": "Verwarmingszone",
+        "description": "Configureer {entity}.",
+        "data": {
+          "comfort": "Comforttemperatuur (°C)",
+          "lower": "Onderste comfortgrens (°C)",
+          "upper": "Bovenste comfortgrens (°C)",
+          "safety": "Veiligheidsminimum (°C)",
+          "emitter": "Type warmteafgifte",
+          "weight": "Relatief gewicht voor warmteverdeling",
+          "open_loop": "Verwarmingscircuit staat altijd open"
+        }
+      },
+      "topology": {
+        "title": "Gedeelde warmtebron",
+        "description": "Laat de thermostaat leeg als elke zone warmte kan vragen.",
+        "data": {
+          "source_entity": "Thermostaat die als enige de warmtepomp aanstuurt"
+        }
+      }
+    },
+    "error": {
+      "zone_count": "Selecteer één tot vier verschillende thermostaten.",
+      "price_order": "Stel het lage tarief onder het hoge tarief in en het hoge tarief onder het extreme tarief.",
+      "temperature_order": "Stel het veiligheidsminimum minstens 0,3 °C onder de onderste comfortgrens in en houd de comforttemperatuur binnen de grenzen.",
+      "duplicate_meter": "Selecteer elke meter maar één keer.",
+      "invalid_meter_unit": "De sensoreenheid past niet bij dit meetveld."
+    },
+    "abort": {
+      "already_configured": "Smart Heat Optimizer is al ingesteld."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Verwarming en voorspellingen koppelen",
+        "description": "Selecteer de Home Assistant-entiteiten voor de gedeelde warmtebron.",
+        "data": {
+          "climate_entities": "Verwarmingszones (1–4)",
+          "price_entity": "Sensor voor stroomtarieven",
+          "weather_entity": "Weerentiteit met uurverwachting",
+          "outdoor_entity": "Sensor voor buitentemperatuur",
+          "power_entity": "Buitenunit 1: elektrisch vermogen (W of kW)",
+          "solar_entity": "Sensor voor zonnestroomoverschot",
+          "override_entity": "Schakelaar voor handmatige override",
+          "simulation": "Simulatiemodus",
+          "cheap_price": "Laag tarief (valuta/kWh)",
+          "high_price": "Hoog tarief (valuta/kWh)",
+          "extreme_price": "Extreem tarief (valuta/kWh)",
+          "min_change_minutes": "Tijd tussen setpointwijzigingen (min)",
+          "override_minutes": "Pauze na handmatige setpointwijziging (min)",
+          "thermal_kw": "Maximaal thermisch vermogen (kW)",
+          "cop_at_7": "COP bij 7 °C",
+          "cop_slope": "COP-verandering per °C",
+          "aux_below": "Buitentemperatuurgrens voor bijverwarming (°C)",
+          "cold_capacity_fraction": "Aandeel compressorvermogen bij −10 °C",
+          "export_price": "Terugleververgoeding (valuta/kWh)",
+          "price_multiplier": "Vermenigvuldigingsfactor stroomtarief",
+          "price_offset": "Vaste tariefopslag (valuta/kWh)",
+          "energy_entity": "Buitenunit 1: cumulatief stroomverbruik (Wh of kWh)",
+          "power_entity_2": "Buitenunit 2: elektrisch vermogen (W of kW)",
+          "energy_entity_2": "Buitenunit 2: cumulatief stroomverbruik (Wh of kWh)",
+          "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)"
+        },
+        "data_description": {
+          "price_entity": "Selecteer een tariefsensor met prijsreeksen voor vandaag en morgen.",
+          "simulation": "Bekijk regelbeslissingen zonder thermostaatsetpoints te wijzigen.",
+          "outdoor_entity": "Optioneel. Standaard levert de weerentiteit de buitenhistorie.",
+          "power_entity": "Gebruik bij een gezamenlijke vermogensmeter alleen buitenunit 1.",
+          "solar_entity": "Optioneel. Gebruik het verwachte overschot dat de warmtepomp kan benutten.",
+          "override_entity": "Optioneel. Selecteer een schakelaarhelper om de regeling te pauzeren.",
+          "energy_entity": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
+          "power_entity_2": "Gebruik dit veld alleen voor een afzonderlijk elektrisch circuit.",
+          "energy_entity_2": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
+          "thermal_entity": "Optioneel. Gebruik voor gemeten COP een warmtemeter die dezelfde installatie dekt als de stroommeters."
+        }
+      },
+      "zone": {
+        "title": "Verwarmingszone",
+        "description": "Configureer {entity}.",
+        "data": {
+          "comfort": "Comforttemperatuur (°C)",
+          "lower": "Onderste comfortgrens (°C)",
+          "upper": "Bovenste comfortgrens (°C)",
+          "safety": "Veiligheidsminimum (°C)",
+          "emitter": "Type warmteafgifte",
+          "weight": "Relatief gewicht voor warmteverdeling",
+          "open_loop": "Verwarmingscircuit staat altijd open"
+        }
+      },
+      "topology": {
+        "title": "Gedeelde warmtebron",
+        "description": "Laat de thermostaat leeg als elke zone warmte kan vragen.",
+        "data": {
+          "source_entity": "Thermostaat die als enige de warmtepomp aanstuurt"
+        }
+      }
+    },
+    "error": {
+      "zone_count": "Selecteer één tot vier verschillende thermostaten.",
+      "price_order": "Stel het lage tarief onder het hoge tarief in en het hoge tarief onder het extreme tarief.",
+      "temperature_order": "Stel het veiligheidsminimum minstens 0,3 °C onder de onderste comfortgrens in en houd de comforttemperatuur binnen de grenzen.",
+      "duplicate_meter": "Selecteer elke meter maar één keer.",
+      "invalid_meter_unit": "De sensoreenheid past niet bij dit meetveld."
+    }
+  },
+  "selector": {
+    "emitter": {
+      "options": {
+        "floor": "Vloerverwarming",
+        "radiator": "Radiator"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "plan": {
+        "name": "Planning"
+      },
+      "decision": {
+        "name": "Beslisreden",
+        "state": {
+          "comfort": "Comfort",
+          "preheat": "Voorverwarmen",
+          "setback": "Lagere warmtevraag",
+          "extreme_pause": "Warmtevraag gepauzeerd bij extreem tarief",
+          "safety": "Veiligheidstemperatuur",
+          "simulation": "Simulatie",
+          "learning": "Thermische modellen leren",
+          "manual_override": "Handmatige override",
+          "missing_override": "Override-entiteit niet beschikbaar",
+          "missing_thermostat": "Thermostaat niet beschikbaar of buiten verwarmingsmodus",
+          "thermostat_limits": "Comfortgrenzen passen niet binnen thermostaatbereik",
+          "missing_prices": "Tarieven niet beschikbaar",
+          "missing_weather": "Weersverwachting niet beschikbaar",
+          "missing_forecast": "Voorspellingsgegevens onvolledig",
+          "optimizer_error": "Optimalisatiefout",
+          "actuation_error": "Thermostaatwijziging mislukt",
+          "waiting_for_thermostat": "Wacht op bevestiging van thermostaat",
+          "replanning": "Herplannen met actuele gegevens"
+        }
+      },
+      "savings": {
+        "name": "Geschatte besparing"
+      },
+      "temperature": {
+        "name": "Voorspelde temperatuur"
+      },
+      "heat_loss": {
+        "name": "Warmteverlies"
+      },
+      "autonomy": {
+        "name": "Thermische autonomie"
+      },
+      "confidence": {
+        "name": "Modelbetrouwbaarheid"
+      },
+      "actual_energy_today": {
+        "name": "Gemeten stroomverbruik vandaag"
+      },
+      "predicted_energy": {
+        "name": "Voorspeld stroomverbruik"
+      },
+      "actual_cost_today": {
+        "name": "Gemeten stroomkosten vandaag"
+      },
+      "predicted_cost_tomorrow": {
+        "name": "Voorspelde kosten morgen"
+      },
+      "energy_deviation": {
+        "name": "Afwijking verbruiksvoorspelling"
+      },
+      "actual_cop": {
+        "name": "Gemeten COP vandaag"
+      }
+    }
+  }
+}

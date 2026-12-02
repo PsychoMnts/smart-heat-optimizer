@@ -1,0 +1,55 @@
+title: Verwarming
+views:
+  - title: Verwarming
+    path: verwarming
+    icon: mdi:heat-pump
+    cards:
+      - type: entities
+        title: Smart Heat Optimizer
+        entities:
+          - sensor.smart_heat_optimizer_beslisreden
+          - sensor.smart_heat_optimizer_geschatte_besparing
+          - sensor.smart_heat_optimizer_planning
+          - input_boolean.verwarming_handmatig
+      - type: entities
+        title: Stroomverbruik warmtepomp
+        entities:
+          - sensor.smart_heat_optimizer_gemeten_stroomverbruik_vandaag
+          - sensor.smart_heat_optimizer_voorspeld_stroomverbruik
+          - sensor.smart_heat_optimizer_gemeten_stroomkosten_vandaag
+          - sensor.smart_heat_optimizer_voorspelde_kosten_morgen
+          - sensor.smart_heat_optimizer_afwijking_verbruiksvoorspelling
+          # Optioneel, voeg toe wanneer een warmtemeter is ingesteld.
+          # - sensor.smart_heat_optimizer_gemeten_cop_vandaag
+      - type: entities
+        title: Woonkamer
+        entities:
+          - climate.woonkamer
+          - sensor.smart_heat_woonkamer_voorspelde_temperatuur
+          - sensor.smart_heat_woonkamer_warmteverlies
+          - sensor.smart_heat_woonkamer_thermische_autonomie
+          - sensor.smart_heat_woonkamer_modelbetrouwbaarheid
+      - type: entities
+        title: Badkamer
+        entities:
+          - climate.badkamer
+          - sensor.smart_heat_badkamer_voorspelde_temperatuur
+          - sensor.smart_heat_badkamer_warmteverlies
+          - sensor.smart_heat_badkamer_thermische_autonomie
+          - sensor.smart_heat_badkamer_modelbetrouwbaarheid
+      - type: markdown
+        title: Komende twee uur
+        content: |-
+          {% set schedule = state_attr('sensor.smart_heat_optimizer_planning', 'schedule') or [] %}
+          {% set zones = state_attr('sensor.smart_heat_optimizer_planning', 'zone_order') or [] %}
+          {% if schedule %}
+          Tijd | Tarief | Setpoints °C | Voorspelling °C
+          :--- | ---: | ---: | ---:
+          {% for item in schedule[:8] -%}
+          {{ as_local(as_datetime(item.start)).strftime('%H:%M %Z') }} | {{ '%.3f' | format(item.price) }} | {{ item.targets_c | join(' / ') }} | {{ item.temperatures_c | join(' / ') }}
+          {% endfor %}
+
+          Zonevolgorde **{{ zones | join(' / ') }}**
+          {% else %}
+          Er is momenteel geen planning beschikbaar.
+          {% endif %}

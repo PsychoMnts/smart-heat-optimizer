@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect heating and forecast entities",
+        "description": "Select the Home Assistant entities for your shared heat source.",
+        "data": {
+          "climate_entities": "Heating zones (1–4)",
+          "price_entity": "Electricity tariff sensor",
+          "weather_entity": "Weather entity with an hourly forecast",
+          "outdoor_entity": "Outdoor temperature sensor",
+          "power_entity": "Outdoor unit 1: electrical power (W or kW)",
+          "solar_entity": "Solar surplus forecast sensor",
+          "override_entity": "Manual override toggle",
+          "simulation": "Simulation mode",
+          "cheap_price": "Low price (currency/kWh)",
+          "high_price": "High price (currency/kWh)",
+          "extreme_price": "Extreme price (currency/kWh)",
+          "min_change_minutes": "Time between setpoint changes (min)",
+          "override_minutes": "Hold after a manual setpoint change (min)",
+          "thermal_kw": "Maximum thermal output (kW)",
+          "cop_at_7": "COP at 7 °C",
+          "cop_slope": "COP change per °C",
+          "aux_below": "Outdoor temperature threshold for auxiliary heat (°C)",
+          "cold_capacity_fraction": "Compressor capacity fraction at −10 °C",
+          "export_price": "Solar export tariff (currency/kWh)",
+          "price_multiplier": "Import tariff multiplier",
+          "price_offset": "Fixed tariff addition (currency/kWh)",
+          "energy_entity": "Outdoor unit 1: cumulative electricity (Wh or kWh)",
+          "power_entity_2": "Outdoor unit 2: electrical power (W or kW)",
+          "energy_entity_2": "Outdoor unit 2: cumulative electricity (Wh or kWh)",
+          "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)"
+        },
+        "data_description": {
+          "price_entity": "Select a tariff sensor with time-series attributes for today and tomorrow.",
+          "simulation": "Preview control decisions without writing thermostat setpoints.",
+          "outdoor_entity": "Optional. The weather entity supplies outdoor history by default.",
+          "power_entity": "For a whole-system power meter use unit 1 only.",
+          "solar_entity": "Optional. Use forecast surplus available to the heat pump.",
+          "override_entity": "Optional. Select an input boolean helper to suspend control.",
+          "energy_entity": "The counter takes precedence over power for the same unit.",
+          "power_entity_2": "Use only for a separate, non-overlapping electrical circuit.",
+          "energy_entity_2": "The counter takes precedence over power for the same unit.",
+          "thermal_entity": "Optional. The thermal meter must cover the same equipment as the electrical meters to measure COP."
+        }
+      },
+      "zone": {
+        "title": "Heating zone",
+        "description": "Configure {entity}.",
+        "data": {
+          "comfort": "Comfort setpoint (°C)",
+          "lower": "Lower comfort limit (°C)",
+          "upper": "Upper comfort limit (°C)",
+          "safety": "Safety minimum (°C)",
+          "emitter": "Emitter type",
+          "weight": "Relative heat distribution weight",
+          "open_loop": "Always-open heating loop"
+        }
+      },
+      "topology": {
+        "title": "Shared heat source",
+        "description": "Leave the thermostat empty if every zone can call for heat.",
+        "data": {
+          "source_entity": "Thermostat that alone calls the heat pump"
+        }
+      }
+    },
+    "error": {
+      "zone_count": "Select one to four different thermostats.",
+      "price_order": "Set the low price below the high price and the high price below the extreme price.",
+      "temperature_order": "Set the safety minimum at least 0.3 °C below the lower limit and keep the comfort setpoint within its limits.",
+      "duplicate_meter": "Select each meter only once.",
+      "invalid_meter_unit": "The sensor unit does not match this meter field."
+    },
+    "abort": {
+      "already_configured": "Smart Heat Optimizer is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Connect heating and forecast entities",
+        "description": "Select the Home Assistant entities for your shared heat source.",
+        "data": {
+          "climate_entities": "Heating zones (1–4)",
+          "price_entity": "Electricity tariff sensor",
+          "weather_entity": "Weather entity with an hourly forecast",
+          "outdoor_entity": "Outdoor temperature sensor",
+          "power_entity": "Outdoor unit 1: electrical power (W or kW)",
+          "solar_entity": "Solar surplus forecast sensor",
+          "override_entity": "Manual override toggle",
+          "simulation": "Simulation mode",
+          "cheap_price": "Low price (currency/kWh)",
+          "high_price": "High price (currency/kWh)",
+          "extreme_price": "Extreme price (currency/kWh)",
+          "min_change_minutes": "Time between setpoint changes (min)",
+          "override_minutes": "Hold after a manual setpoint change (min)",
+          "thermal_kw": "Maximum thermal output (kW)",
+          "cop_at_7": "COP at 7 °C",
+          "cop_slope": "COP change per °C",
+          "aux_below": "Outdoor temperature threshold for auxiliary heat (°C)",
+          "cold_capacity_fraction": "Compressor capacity fraction at −10 °C",
+          "export_price": "Solar export tariff (currency/kWh)",
+          "price_multiplier": "Import tariff multiplier",
+          "price_offset": "Fixed tariff addition (currency/kWh)",
+          "energy_entity": "Outdoor unit 1: cumulative electricity (Wh or kWh)",
+          "power_entity_2": "Outdoor unit 2: electrical power (W or kW)",
+          "energy_entity_2": "Outdoor unit 2: cumulative electricity (Wh or kWh)",
+          "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)"
+        },
+        "data_description": {
+          "price_entity": "Select a tariff sensor with time-series attributes for today and tomorrow.",
+          "simulation": "Preview control decisions without writing thermostat setpoints.",
+          "outdoor_entity": "Optional. The weather entity supplies outdoor history by default.",
+          "power_entity": "For a whole-system power meter use unit 1 only.",
+          "solar_entity": "Optional. Use forecast surplus available to the heat pump.",
+          "override_entity": "Optional. Select an input boolean helper to suspend control.",
+          "energy_entity": "The counter takes precedence over power for the same unit.",
+          "power_entity_2": "Use only for a separate, non-overlapping electrical circuit.",
+          "energy_entity_2": "The counter takes precedence over power for the same unit.",
+          "thermal_entity": "Optional. The thermal meter must cover the same equipment as the electrical meters to measure COP."
+        }
+      },
+      "zone": {
+        "title": "Heating zone",
+        "description": "Configure {entity}.",
+        "data": {
+          "comfort": "Comfort setpoint (°C)",
+          "lower": "Lower comfort limit (°C)",
+          "upper": "Upper comfort limit (°C)",
+          "safety": "Safety minimum (°C)",
+          "emitter": "Emitter type",
+          "weight": "Relative heat distribution weight",
+          "open_loop": "Always-open heating loop"
+        }
+      },
+      "topology": {
+        "title": "Shared heat source",
+        "description": "Leave the thermostat empty if every zone can call for heat.",
+        "data": {
+          "source_entity": "Thermostat that alone calls the heat pump"
+        }
+      }
+    },
+    "error": {
+      "zone_count": "Select one to four different thermostats.",
+      "price_order": "Set the low price below the high price and the high price below the extreme price.",
+      "temperature_order": "Set the safety minimum at least 0.3 °C below the lower limit and keep the comfort setpoint within its limits.",
+      "duplicate_meter": "Select each meter only once.",
+      "invalid_meter_unit": "The sensor unit does not match this meter field."
+    }
+  },
+  "selector": {
+    "emitter": {
+      "options": {
+        "floor": "Underfloor heating",
+        "radiator": "Radiator"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "plan": {
+        "name": "Plan"
+      },
+      "decision": {
+        "name": "Decision",
+        "state": {
+          "comfort": "Comfort",
+          "preheat": "Preheating",
+          "setback": "Reduced heat demand",
+          "extreme_pause": "Heat demand paused for extreme tariff",
+          "safety": "Safety temperature",
+          "simulation": "Simulation",
+          "learning": "Learning thermal models",
+          "manual_override": "Manual override",
+          "missing_override": "Override entity unavailable",
+          "missing_thermostat": "Thermostat unavailable or outside heating mode",
+          "thermostat_limits": "Comfort limits do not fit thermostat",
+          "missing_prices": "Tariffs unavailable",
+          "missing_weather": "Hourly weather unavailable",
+          "missing_forecast": "Forecast coverage incomplete",
+          "optimizer_error": "Optimizer error",
+          "actuation_error": "Thermostat command failed",
+          "waiting_for_thermostat": "Waiting for thermostat acknowledgement",
+          "replanning": "Replanning from latest readings"
+        }
+      },
+      "savings": {
+        "name": "Estimated savings"
+      },
+      "temperature": {
+        "name": "Predicted temperature"
+      },
+      "heat_loss": {
+        "name": "Heat loss"
+      },
+      "autonomy": {
+        "name": "Thermal autonomy"
+      },
+      "confidence": {
+        "name": "Model confidence"
+      },
+      "actual_energy_today": {
+        "name": "Measured electricity today"
+      },
+      "predicted_energy": {
+        "name": "Predicted electricity"
+      },
+      "actual_cost_today": {
+        "name": "Measured electricity cost today"
+      },
+      "predicted_cost_tomorrow": {
+        "name": "Predicted cost tomorrow"
+      },
+      "energy_deviation": {
+        "name": "Electricity forecast error"
+      },
+      "actual_cop": {
+        "name": "Measured COP today"
+      }
+    }
+  }
+}

@@ -1,0 +1,47 @@
+# Merge this entry into configuration.yaml under template:,
+# or place the whole file in a Home Assistant package.
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: /15
+    actions:
+      - action: nordpool.get_prices_for_date
+        data:
+          config_entry: "{{ config_entry_id('sensor.nord_pool_nl_current_price') }}"
+          date: "{{ now().date() }}"
+          areas: NL
+          currency: EUR
+        response_variable: today
+        continue_on_error: true
+      - action: nordpool.get_prices_for_date
+        data:
+          config_entry: "{{ config_entry_id('sensor.nord_pool_nl_current_price') }}"
+          date: "{{ now().date() + timedelta(days=1) }}"
+          areas: NL
+          currency: EUR
+        response_variable: tomorrow
+        continue_on_error: true
+    sensor:
+      - name: Nord Pool NL Tariff Forecast
+        unique_id: smart_heat_nord_pool_nl_forecast
+        unit_of_measurement: EUR/kWh
+        availability: "{{ today is defined and today is mapping and today.get('NL', []) | count > 0 }}"
+        state: >-
+          {% set rows = today.get('NL', []) if today is defined and today is mapping else [] %}
+          {% set live = namespace(price=none) %}
+          {% for row in rows if as_datetime(row.start) <= now() < as_datetime(row.end) %}
+            {% set live.price = row.price / 1000 %}
+          {% endfor %}
+          {{ live.price }}
+        attributes:
+          data: >-
+            {% set prices = namespace(rows=[]) %}
+            {% set a = today.get('NL', []) if today is defined and today is mapping else [] %}
+            {% set b = tomorrow.get('NL', []) if tomorrow is defined and tomorrow is mapping else [] %}
+            {% for row in a + b %}
+              {% set prices.rows = prices.rows + [{'start': as_datetime(row.start).isoformat(),
+                'end': as_datetime(row.end).isoformat(), 'price': row.price / 1000}] %}
+            {% endfor %}
+            {{ prices.rows }}
