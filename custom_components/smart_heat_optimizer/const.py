@@ -10,6 +10,7 @@ DEFAULTS = {
     "extreme_price": 0.65,
     "min_change_minutes": 30,
     "override_minutes": 120,
+    "retention_days": 90,
     "thermal_kw": 8.0,
     "cop_at_7": 4.0,
     "cop_slope": 0.08,

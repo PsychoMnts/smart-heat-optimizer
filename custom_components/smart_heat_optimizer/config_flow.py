@@ -38,6 +38,7 @@ GLOBAL_NUMBERS = {
     "extreme_price": (-10, 10),
     "min_change_minutes": (15, 180, 5),
     "override_minutes": (15, 1440, 5),
+    "retention_days": (30, 365, 1),
     "thermal_kw": (0.25, 50),
     "cop_at_7": (1.2, 7),
     "cop_slope": (0, 0.3),

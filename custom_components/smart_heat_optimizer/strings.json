@@ -29,7 +29,8 @@
           "energy_entity": "Outdoor unit 1: cumulative electricity (Wh or kWh)",
           "power_entity_2": "Outdoor unit 2: electrical power (W or kW)",
           "energy_entity_2": "Outdoor unit 2: cumulative electricity (Wh or kWh)",
-          "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)"
+          "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)",
+          "retention_days": "Forecast retention (days)"
         },
         "data_description": {
           "price_entity": "Select a tariff sensor with time-series attributes for today and tomorrow.",
@@ -106,7 +107,8 @@
           "energy_entity": "Outdoor unit 1: cumulative electricity (Wh or kWh)",
           "power_entity_2": "Outdoor unit 2: electrical power (W or kW)",
           "energy_entity_2": "Outdoor unit 2: cumulative electricity (Wh or kWh)",
-          "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)"
+          "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)",
+          "retention_days": "Forecast retention (days)"
         },
         "data_description": {
           "price_entity": "Select a tariff sensor with time-series attributes for today and tomorrow.",
@@ -218,6 +220,9 @@
       },
       "actual_cop": {
         "name": "Measured COP today"
+      },
+      "validation": {
+        "name": "Temperature error yesterday"
       }
     }
   }

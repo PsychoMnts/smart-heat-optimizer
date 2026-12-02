@@ -5,12 +5,20 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from .archive import Archive
 from .const import DOMAIN
 from .coordinator import HeatCoordinator
+from .dashboard import async_setup_dashboard
 
 type HeatConfigEntry = ConfigEntry[HeatCoordinator]
 
 PLATFORMS = (Platform.SENSOR,)
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the read API once for all config-entry reloads."""
+    await async_setup_dashboard(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HeatConfigEntry) -> bool:
@@ -34,3 +42,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HeatConfigEntry) -> boo
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete local state when the installation is removed."""
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()
+    await hass.async_add_executor_job(
+        Archive.remove,
+        hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}.sqlite"),
+    )

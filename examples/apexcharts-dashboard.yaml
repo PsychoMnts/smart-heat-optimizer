@@ -1,0 +1,9 @@
+title: Smart Heat Optimizer
+views:
+  - title: Verwarming
+    path: verwarming
+    icon: mdi:heat-pump
+    type: panel
+    cards:
+      - type: custom:smart-heat-optimizer-dashboard
+        title: Smart Heat Optimizer

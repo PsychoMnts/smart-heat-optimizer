@@ -55,6 +55,9 @@ GLOBAL = (
         translation_key="savings",
         device_class=SensorDeviceClass.MONETARY,
     ),
+    SensorEntityDescription(
+        key="validation", translation_key="validation", native_unit_of_measurement="°C"
+    ),
 )
 ENERGY = (
     SensorEntityDescription(
@@ -186,6 +189,14 @@ class HeatSensor(CoordinatorEntity[HeatCoordinator], SensorEntity):
             return len(plan.steps) if plan else 0
         if key == "savings":
             return round(plan.baseline_cost - plan.cost, 3) if plan else None
+        if key == "validation":
+            scores = self.coordinator.validation_summary.get("temperature", {}).values()
+            count = sum(score["count"] for score in scores)
+            return (
+                round(sum(score["mae"] * score["count"] for score in scores) / count, 3)
+                if count
+                else None
+            )
         usage = self.coordinator.usage
         if key == "actual_energy_today":
             return usage.actual_kwh
@@ -258,7 +269,7 @@ class HeatSensor(CoordinatorEntity[HeatCoordinator], SensorEntity):
                         "auxiliary_kwh": round(item.auxiliary_kwh, 3),
                         "reason": item.reason,
                     }
-                    for item in plan.steps
+                    for item in plan.steps[:8]
                 ],
             }
         if key == "savings" and plan:
@@ -270,6 +281,8 @@ class HeatSensor(CoordinatorEntity[HeatCoordinator], SensorEntity):
                 else None,
                 "until": _until(plan.steps[-1]),
             }
+        if key == "validation":
+            return {"period": "yesterday", **self.coordinator.validation_summary}
         usage = self.coordinator.usage
         if key in ("actual_energy_today", "actual_cost_today"):
             attrs = {
@@ -302,7 +315,7 @@ class HeatSensor(CoordinatorEntity[HeatCoordinator], SensorEntity):
                         "time": _until(item),
                         "temperature_c": round(item.rooms[self.zone_index], 2),
                     }
-                    for item in plan.steps
+                    for item in plan.steps[:8]
                 ]
             }
         if key == "confidence":

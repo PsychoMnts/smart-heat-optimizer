@@ -262,32 +262,47 @@ class DataSource:
                 self.plant.thermal_kw * 2,
             )
         targets = {}
+        rooms = {}
         timelines = []
         for entity_id in zone_ids:
-            states = history.get(entity_id, ())
+            states = [state for state in history.get(entity_id, ())]
             timelines.append(
                 (
                     [state.last_updated.timestamp() for state in states],
-                    [thermostat(state, self.unit) for state in states],
+                    [
+                        thermostat(state, self.unit)
+                        if state.state not in ("unknown", "unavailable")
+                        else None
+                        for state in states
+                    ],
                 )
             )
-        for tick in electric:
+        for tick in range(first, end, SLOT_SECONDS):
             matched = []
-            for times, states in timelines:
+            measured = {}
+            for entity_id, (times, states) in zip(zone_ids, timelines, strict=True):
                 initial = bisect_right(times, tick + 120) - 1
                 last = bisect_right(times, tick + SLOT_SECONDS - 0.001)
-                if initial < 0:
-                    break
-                reading = states[initial]
-                if not reading.writable or any(
-                    not state.writable or state.target != reading.target
-                    for state in states[initial:last]
+                final = states[last - 1] if last else None
+                if final is not None and final.current is not None:
+                    measured[entity_id] = final.current
+                reading = states[initial] if initial >= 0 else None
+                if (
+                    reading
+                    and reading.writable
+                    and all(
+                        state is not None
+                        and state.writable
+                        and state.target == reading.target
+                        for state in states[initial:last]
+                    )
                 ):
-                    break
-                matched.append(reading.target)
+                    matched.append(reading.target)
+            if measured:
+                rooms[tick] = measured
             if len(matched) == len(zone_ids):
                 targets[tick] = tuple(matched)
-        return MeterHistory(electric, thermal, targets)
+        return MeterHistory(electric, thermal, targets, rooms)
 
     def _history(self, now: datetime) -> list[Sample]:
         outdoor = self.settings.get("outdoor_entity") or self.settings["weather_entity"]

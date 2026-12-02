@@ -72,9 +72,31 @@ Bij extreme tarieven verlaagt de regeling alle meegegeven setpoints zodat ze gee
 
 De minimale tijd tussen setpointwijzigingen geldt voor reguliere optimalisatie. Een extreme prijspauze, veiligheid of comfortterugval kan die wachttijd doorbreken. Een handmatig gewijzigd setpoint blijft staan voor de ingestelde override-duur. Tijdens die automatische pauze gaan de overige zones terug naar comfort. Voor een open einde kies je een `input_boolean`-helper. Aanzetten pauzeert alle setpointwijzigingen onmiddellijk, met behoud van de dan actuele instellingen. Uitzetten hervat de regeling. Het wisselen naar simulatie of het verwijderen van de integratie zet optimizer-setpoints eerst terug naar comfort, voor zover ze bereikbaar en onder beheer zijn.
 
-## Dashboard
+## ApexCharts-dashboard
 
-Gebruik [het Lovelace-voorbeeld](examples/dashboard.yaml) als YAML-dashboard of kopieer de kaarten naar een bestaand dashboard. Pas de entiteit-ID’s aan de namen en taal van je installatie aan. De planning toont de besluitreden, de verwachte temperaturen en het setpoint per zone. Thermische autonomie schat hoelang een zone zonder bronwarmte boven de onderste comfortgrens blijft, begrensd door de beschikbare horizon. Besparing vergelijkt de voorspelde kosten met constant comfort gedurende dezelfde horizon. De waarde is een modelschatting en kan negatief zijn als comfort zwaarder weegt.
+1. Installeer **ApexCharts Card 2.x** via HACS of Marketplace onder **Dashboard**. Controleer bij **Instellingen → Dashboards → ⋮ → Bronnen** dat ApexCharts Card als JavaScript-module is geladen. [ApexCharts Card](https://github.com/RomRider/apexcharts-card)
+2. Voeg bij **Bronnen** ook `/smart_heat_optimizer/dashboard.js` toe als **JavaScript-module**. Herstart Home Assistant na installatie of update van de integratie en vernieuw de browserpagina.
+3. Maak een leeg dashboard. Open via de bewerkstand **⋮ → Ruwe configuratie-editor** en plak [de complete ApexCharts-configuratie](examples/apexcharts-dashboard.yaml). Je kunt ook alleen de kaart met type `custom:smart-heat-optimizer-dashboard` aan een bestaand dashboard toevoegen.
+4. Houd de planningssensor van Smart Heat Optimizer ingeschakeld. Het dashboard vindt de geconfigureerde zones en sensor-ID zelf.
+
+**Vandaag en morgen** toont stroomtarieven, verwacht vermogen, energie en per zone temperatuur, setpoint en comfortgrenzen. Met de knoppen **Dagplanning** en **Deelplanning** open je een vastgelegde versie. Kies **Gisteren**, **Afgelopen 7 dagen** of **Afgelopen 30 dagen** om prognoses naast metingen te leggen. Energie- en kostenbalken voor 7 en 30 dagen tellen uitsluitend kwartieren met gegevens aan beide kanten op. De tabel toont het aantal paren en de fout per kwartier.
+
+Het [dashboard met standaardkaarten](examples/dashboard.yaml) blijft beschikbaar. Voor dat voorbeeld kun je de entiteit-ID’s aanpassen aan je installatie.
+
+## Historische prognoses en modelvalidatie
+
+Iedere herberekening krijgt een eigen archiefrecord met aanmaaktijd en tijdstempels in UTC. Zodra de tarieven voor morgen compleet zijn, legt de integratie de eerste prijsreeks vast. De eerste beschikbare deelplanning en de eerste volledige dagplanning krijgen elk een eigen record. Vergelijkingen gebruiken de vastgelegde dagplanning, met de deelplanning of de eerste beschikbare herberekening als terugval. De ingestelde bewaartermijn is standaard **90 dagen** en staat bij de integratieopties. Een lokaal SQLite-bestand bewaart prognoses en metingen afzonderlijk.
+
+Temperatuur wordt vergeleken op het einde van een kwartier. Energie en kosten gebruiken aaneensluitende, volledig gemeten kwartieren. Voor historische kosten gebruiken voorspelling en meting de variabele tarieven vóór PV-toerekening. Bias en procentuele afwijking zijn positief bij overschatting. De procentuele afwijking gebruikt de absolute som van het gemeten totaal als noemer en blijft leeg bij een totaal rond nul. De integratie kan eerder hertrainen bij aanhoudende fouten tijdens kwartieren met overeenkomende setpoints. Bestaande acceptatiecontroles op aparte trainingsdata blijven gelden.
+
+De sensor **Temperatuurafwijking gisteren** toont een compacte validatiesamenvatting. De bestaande plannings- en temperatuursensoren geven de eerste acht kwartieren in hun attributen. Het dashboard haalt het volledige bereik en archief op via het geauthenticeerde Home Assistant WebSocket-commando `smart_heat_optimizer/history`.
+
+| Modus | Velden | Resultaat |
+| --- | --- | --- |
+| `planning` | Geen | Actuele planning voor vandaag en morgen, met referenties naar de dagplannen |
+| `comparison` | `days`: `1`, `7` of `30` | Kwartierwaarden en samengevatte validatiefouten |
+| `runs` | `day` in formaat `JJJJ-MM-DD`, optioneel `before_id` | Tot 100 versies met aanmaaktijd, nieuwste eerst |
+| `run` | `id_of_run` | Exact bewaarde prognose of tariefpublicatie |
 
 ## Ontwikkeling
 

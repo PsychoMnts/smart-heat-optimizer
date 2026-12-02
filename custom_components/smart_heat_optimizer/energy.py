@@ -1,7 +1,7 @@
 """Meter aggregation and a calibrated electrical-load model."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 
 from .const import SLOT_SECONDS
@@ -127,6 +127,7 @@ class MeterHistory:
     electric: dict[int, float]
     thermal: dict[int, float]
     targets: dict[int, tuple[float, ...]]
+    rooms: dict[int, dict[str, float]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

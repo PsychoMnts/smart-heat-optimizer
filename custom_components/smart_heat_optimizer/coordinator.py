@@ -18,6 +18,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .archive import Archive, time_ms
 from .const import DEFAULTS, DOMAIN, SLOT_SECONDS
 from .control import Control
 from .data import DataSource, MissingData
@@ -33,6 +34,7 @@ from .model import Parameters, Sample, fit, observe, prior
 from .optimizer import SAFETY_MARGIN, Plan, PlanStep, optimize, thermostat_load
 from .plant import Plant, Zone, comfort_targets, recovery_targets
 from .series import celsius, number, quarter_prices
+from .validation import needs_refit, validate
 
 _LOGGER = logging.getLogger(__name__)
 MIN_CONFIDENCE = 0.45
@@ -71,6 +73,16 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         )
         self.source = DataSource(hass, self.settings, self.zones, self.plant)
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self.archive = Archive(
+            hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}.sqlite"),
+            int(self.settings["retention_days"]),
+        )
+        self.archive_ready = False
+        self._tariff_day: str | None = None
+        self._forecast_day: str | None = None
+        self._partial_forecast_day: str | None = None
+        self._last_validation = 0.0
+        self.validation_summary: dict = {}
         self.priors = tuple(prior(z.emitter, len(self.zones)) for z in self.zones)
         self.models = self.priors
         self.history: list[Sample] = []
@@ -142,6 +154,11 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             if key.isdigit() and (parsed := number(value)) is not None
         }
         self.control = Control(self.hass, self.store, self.payload, self.settings)
+        try:
+            await self.hass.async_add_executor_job(self.archive.initialize)
+            self.archive_ready = True
+        except Exception:
+            _LOGGER.warning("Could not initialize forecast archive", exc_info=True)
 
     def _model_signature(self) -> list:
         return [
@@ -178,6 +195,153 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             for i in range(3)
         )
 
+    def history_bounds(self, now: datetime, days: int) -> list[tuple[str, int, int]]:
+        today = now.astimezone(self.source.price_zone).date()
+        midnights = [
+            datetime.combine(
+                today - timedelta(days=offset), time.min, self.source.price_zone
+            )
+            for offset in range(days, -1, -1)
+        ]
+        return [
+            (start.date().isoformat(), int(start.timestamp()), int(end.timestamp()))
+            for start, end in pairwise(midnights)
+        ]
+
+    def plan_payload(self, plan: Plan) -> dict:
+        return {
+            "zones": [
+                {
+                    "id": zone.entity_id,
+                    "name": state.name
+                    if (state := self.hass.states.get(zone.entity_id))
+                    else zone.entity_id,
+                    "lower": zone.lower,
+                    "upper": zone.upper,
+                    "comfort": zone.comfort,
+                    "safety": zone.safety,
+                }
+                for zone in self.zones
+            ],
+            "simulation": self.settings["simulation"],
+            "steps": [
+                {
+                    "start_ms": time_ms(step.slot.start),
+                    "end_ms": time_ms(
+                        step.slot.start + timedelta(hours=step.slot.hours)
+                    ),
+                    "price": round(step.slot.price, 6),
+                    "power": round(step.electricity_kwh / step.slot.hours, 4),
+                    "energy": round(step.electricity_kwh, 5),
+                    "cost": round(step.cost, 5),
+                    "tariff_cost": round(step.electricity_kwh * step.slot.price, 5),
+                    "rooms": [round(value, 3) for value in step.rooms],
+                    "targets": step.targets,
+                    "reason": step.reason,
+                }
+                for step in plan.steps
+            ],
+        }
+
+    async def _async_archive_plan(self, plan: Plan, created: datetime) -> None:
+        if not self.archive_ready:
+            return
+        today, tomorrow, end = self.day_bounds(created)
+        day = tomorrow.astimezone(self.source.price_zone).date().isoformat()
+        payload = self.plan_payload(plan)
+
+        def save():
+            self.archive.append(
+                created,
+                today.astimezone(self.source.price_zone).date().isoformat(),
+                "rolling",
+                payload,
+            )
+            if self._forecast_day == day or self._tariff_day != day:
+                return None
+            start_ms, end_ms = time_ms(tomorrow), time_ms(end)
+            steps = [
+                step
+                for step in payload["steps"]
+                if start_ms <= step["start_ms"] < end_ms
+            ]
+            if (
+                steps
+                and steps[0]["start_ms"] == start_ms
+                and steps[-1]["end_ms"] == end_ms
+                and all(
+                    before["end_ms"] == after["start_ms"]
+                    for before, after in pairwise(steps)
+                )
+            ):
+                self.archive.append(
+                    created, day, "day_ahead", {**payload, "steps": steps}
+                )
+                return "day_ahead"
+            if steps and self._partial_forecast_day != day:
+                self.archive.append(
+                    created, day, "day_ahead_partial", {**payload, "steps": steps}
+                )
+                return "day_ahead_partial"
+            return None
+
+        try:
+            saved = await self.hass.async_add_executor_job(save)
+            if saved == "day_ahead":
+                self._forecast_day = day
+            elif saved == "day_ahead_partial":
+                self._partial_forecast_day = day
+        except Exception:
+            _LOGGER.warning("Could not archive forecast", exc_info=True)
+
+    async def _async_archive_actuals(self, now: datetime, first: int) -> None:
+        measurements = self._meter_history
+        values = {}
+        tariffs = self.payload["energy_tariffs"]
+        if any(str(tick) not in tariffs for tick in measurements.electric):
+            old = await self.hass.async_add_executor_job(
+                self.archive.published_prices,
+                datetime.fromtimestamp(first, self.source.price_zone)
+                .date()
+                .isoformat(),
+                now.astimezone(self.source.price_zone).date().isoformat(),
+            )
+            tariffs = old | tariffs
+        zone_ids = [zone.entity_id for zone in self.zones]
+        for tick in measurements.rooms.keys() | measurements.electric.keys():
+            if tick < first:
+                continue
+            row = {"rooms": measurements.rooms.get(tick, {})}
+            if tick in measurements.targets:
+                row["targets"] = dict(
+                    zip(zone_ids, measurements.targets[tick], strict=True)
+                )
+            if tick in measurements.electric:
+                energy = measurements.electric[tick]
+                row["energy"] = round(energy, 6)
+                if str(tick) in tariffs:
+                    row["cost"] = round(energy * tariffs[str(tick)], 6)
+            values[tick] = row
+        await self.hass.async_add_executor_job(self.archive.save_actuals, values)
+        # Reassess yesterday and today's completed slots at most once per hour.
+        if now.timestamp() - self._last_validation < 3600:
+            return
+        self._last_validation = now.timestamp()
+        yesterday = self.history_bounds(now, 1)
+        start = yesterday[-1][2]
+        today = now.astimezone(self.source.price_zone).date().isoformat()
+        end = int(now.timestamp()) // SLOT_SECONDS * SLOT_SECONDS
+
+        def assess():
+            rows = self.archive.comparison([*yesterday, (today, start, end)])
+            scores = validate([row for row in rows if row["start_ms"] < start * 1000])
+            return scores, needs_refit(validate(rows, applied_only=True))
+
+        self.validation_summary, drift = await self.hass.async_add_executor_job(assess)
+        if drift:
+            self._next_training = min(self._next_training, now.timestamp())
+            self._async_queue()
+
     def _update_usage(self, now: datetime) -> None:
         today, _, _ = self.day_bounds(now)
         end = int(now.timestamp()) // SLOT_SECONDS * SLOT_SECONDS
@@ -197,17 +361,30 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             (int(now.timestamp()) // SLOT_SECONDS - 96) * SLOT_SECONDS,
         )
         try:
+            if self.archive_ready:
+                await self.hass.async_add_executor_job(self.archive.prune, now)
+                latest = await self.hass.async_add_executor_job(
+                    self.archive.latest_actual
+                )
+                if latest is not None:
+                    first = max(
+                        int(now.timestamp()) // SLOT_SECONDS * SLOT_SECONDS
+                        - min(7, self.archive.retention) * 86400,
+                        min(first, latest - SLOT_SECONDS),
+                    )
             self._meter_history = await self.source.async_measurements(now, first)
+            if self.archive_ready:
+                await self._async_archive_actuals(now, first)
         except Exception:
-            _LOGGER.debug("Could not read recent energy measurements", exc_info=True)
+            _LOGGER.debug(
+                "Could not read or archive recent measurements", exc_info=True
+            )
         if not self._closing:
             self._update_usage(datetime.now(UTC))
             self.async_update_listeners()
 
     async def _async_meter_inputs(self, now: datetime) -> None:
-        if not self.source.meters:
-            return
-        today, _, after_tomorrow = self.day_bounds(now)
+        today, tomorrow, after_tomorrow = self.day_bounds(now)
         start = int(today.timestamp())
         tariffs = {
             key: value
@@ -219,6 +396,31 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 self.source.prices(now), start, int(after_tomorrow.timestamp())
             )
         )
+        day = tomorrow.astimezone(self.source.price_zone).date().isoformat()
+        if self.archive_ready and day != self._tariff_day:
+            # Only freshly available tariffs can mark the first publication.
+            tomorrow_prices = quarter_prices(
+                self.source.prices(now),
+                int(tomorrow.timestamp()),
+                int(after_tomorrow.timestamp()),
+            )
+            if (
+                len(tomorrow_prices)
+                == int((after_tomorrow - tomorrow).total_seconds()) // SLOT_SECONDS
+            ):
+                await self.hass.async_add_executor_job(
+                    self.archive.append,
+                    now,
+                    day,
+                    "tariff_publication",
+                    {
+                        "tariffs": [
+                            [int(tick) * 1000, price]
+                            for tick, price in tomorrow_prices.items()
+                        ]
+                    },
+                )
+                self._tariff_day = day
         if tariffs != self.payload["energy_tariffs"]:
             self.payload["energy_tariffs"] = tariffs
             await self.store.async_save(deepcopy(self.payload))
@@ -499,11 +701,12 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 self._async_train(now),
                 f"{DOMAIN} recorder training",
             )
-        if self.source.meters:
-            try:
-                await self._async_meter_inputs(now)
-            except Exception:
-                _LOGGER.warning("Could not update energy accounting", exc_info=True)
+        try:
+            await self._async_meter_inputs(now)
+        except Exception:
+            _LOGGER.warning(
+                "Could not update metering or tariff archive", exc_info=True
+            )
         overrides = set()
         try:
             live = self.source.thermostats()
@@ -576,6 +779,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     warming,
                 )
             )
+            await self._async_archive_plan(plan, datetime.now(UTC))
             if self.settings["simulation"]:
                 if self.source.meters:
                     first = plan.steps[0]

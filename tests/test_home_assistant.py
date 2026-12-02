@@ -192,7 +192,7 @@ async def test_flow_setup_sensors_options_and_unload(hass):
     entry = result["result"]
     await hass.async_block_till_done()
     assert entry.state is config_entries.ConfigEntryState.LOADED
-    assert len(hass.states.async_all("sensor")) == 11
+    assert len(hass.states.async_all("sensor")) == 12
     assert entry.runtime_data.data.reason == "missing_thermostat"
     assert not await entry.runtime_data.source.async_history(datetime.now(UTC))
 

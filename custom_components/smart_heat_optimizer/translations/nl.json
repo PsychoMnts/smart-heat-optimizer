@@ -29,7 +29,8 @@
           "energy_entity": "Buitenunit 1: cumulatief stroomverbruik (Wh of kWh)",
           "power_entity_2": "Buitenunit 2: elektrisch vermogen (W of kW)",
           "energy_entity_2": "Buitenunit 2: cumulatief stroomverbruik (Wh of kWh)",
-          "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)"
+          "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)",
+          "retention_days": "Bewaartermijn voorspellingen (dagen)"
         },
         "data_description": {
           "price_entity": "Selecteer een tariefsensor met prijsreeksen voor vandaag en morgen.",
@@ -106,7 +107,8 @@
           "energy_entity": "Buitenunit 1: cumulatief stroomverbruik (Wh of kWh)",
           "power_entity_2": "Buitenunit 2: elektrisch vermogen (W of kW)",
           "energy_entity_2": "Buitenunit 2: cumulatief stroomverbruik (Wh of kWh)",
-          "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)"
+          "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)",
+          "retention_days": "Bewaartermijn voorspellingen (dagen)"
         },
         "data_description": {
           "price_entity": "Selecteer een tariefsensor met prijsreeksen voor vandaag en morgen.",
@@ -218,6 +220,9 @@
       },
       "actual_cop": {
         "name": "Gemeten COP vandaag"
+      },
+      "validation": {
+        "name": "Temperatuurafwijking gisteren"
       }
     }
   }
