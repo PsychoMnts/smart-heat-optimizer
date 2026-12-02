@@ -17,6 +17,10 @@ Home Assistant Core 2026.1.3 of nieuwer, met Recorder actief. Zorg dat je thermo
 
 Bij een handmatige installatie kopieer je de map `custom_components/smart_heat_optimizer` naar `/config/custom_components/`. Herstart daarna en volg stap 4. [HACS-documentatie over aangepaste repositories](https://www.hacs.xyz/docs/faq/custom_repositories/)
 
+### Een update installeren
+
+Zie je een korte commitcode als geïnstalleerde versie? Open **Smart Heat Optimizer** in Marketplace en kies **⋮ → Een andere versie installeren**. Selecteer de nieuwste genummerde release en herstart Home Assistant. Controleer bij een ontbrekende versie of Marketplace met GitHub verbonden is. Gebruik in de oudere HACS-interface **⋮ → Informatie bijwerken** en daarna **Opnieuw downloaden** om een releasetag te selecteren. [Marketplace-versies](https://www.home-assistant.io/integrations/marketplace/#installing-another-version) · [HACS-repositoryinformatie](https://www.hacs.xyz/docs/use/repositories/dashboard/#updating-repository-metadata)
+
 ## Configuratie stap voor stap
 
 1. **Kies zones, prijzen en weer.** Selecteer één tot vier `climate`-entiteiten met één verwarmingssetpoint, een prijssensor met tarieven per uur of kwartier en een `weather`-entiteit met een uurverwachting. Laat **Simulatiemodus** aan. [Ondersteunde gegevensbronnen](#invoer)

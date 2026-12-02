@@ -1,4 +1,5 @@
 {
   "name": "Smart Heat Optimizer",
+  "hide_default_branch": true,
   "homeassistant": "2026.1.3"
 }
