@@ -13,12 +13,10 @@ from .plant import (
     Zone,
     comfort_targets,
     distribute,
-    recovery_targets,
 )
 
 BEAM_WIDTH = 14
 CALL_MARGIN = 0.18
-SAFETY_MARGIN = 0.3
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +134,6 @@ def _transition(
         discomfort += 6 * (
             max(0.0, zone.lower - air) ** 2 + max(0.0, air - zone.upper) ** 2
         )
-        discomfort += 80 * max(0.0, zone.safety + SAFETY_MARGIN - air) ** 2
 
     objective = (
         node.objective
@@ -178,21 +175,16 @@ def _actions(
     high: float,
     extreme: float,
     allow_preheat: bool,
-) -> tuple[tuple[tuple[float, ...], ...], bool]:
+) -> tuple[tuple[float, ...], ...]:
     timestamp = slot.start.timestamp()
-    suppress = slot.price >= extreme
     choices = []
-    for zone, thermostat, state, target, unlock, comfort in zip(
-        zones, thermostats, node.states, node.targets, node.unlock, normal, strict=True
+    for zone, thermostat, target, unlock, comfort in zip(
+        zones, thermostats, node.targets, node.unlock, normal, strict=True
     ):
-        if slot.price >= extreme:
-            reduced = thermostat.target_for(zone.safety, 1)
-            if thermostat_signal(state.air, reduced) > 0:
-                reduced = comfort
-                suppress = False
-            choices.append((target if timestamp < unlock else reduced,))
-        elif timestamp < unlock:
+        if timestamp < unlock:
             choices.append((target,))
+        elif slot.price >= extreme:
+            choices.append((thermostat.target_for(zone.safety, 1),))
         else:
             options = [comfort]
             if allow_preheat and slot.price <= cheap:
@@ -202,20 +194,7 @@ def _actions(
             if cheap < slot.price < high and (allow_preheat or target <= comfort):
                 options.append(target)
             choices.append(tuple(dict.fromkeys(options)))
-    return tuple(choices), suppress
-
-
-def _held_targets(
-    node: Node, slot: Slot, targets: tuple[float, ...]
-) -> tuple[float, ...]:
-    """Apply the same per-zone lock to a predicted safety recovery."""
-    timestamp = slot.start.timestamp()
-    return tuple(
-        current if timestamp < unlocked else requested
-        for current, unlocked, requested in zip(
-            node.targets, node.unlock, targets, strict=True
-        )
-    )
+    return tuple(choices)
 
 
 def _heuristic(
@@ -314,7 +293,7 @@ def optimize(
             opportunity = min(0.35, max(0.08, slot.price))
         energy_value = opportunity / plant.cop(slot.outside)
         for node in beam:
-            choices, suppress = _actions(
+            choices = _actions(
                 node,
                 slot,
                 zones,
@@ -326,21 +305,8 @@ def optimize(
                 allow_preheat,
             )
             rooms = tuple(state.air for state in node.states)
-            urgent = (slot.price >= extreme and not suppress) or any(
-                air <= zone.safety + SAFETY_MARGIN
-                for air, zone in zip(rooms, zones, strict=True)
-            )
-            if urgent:
-                recovery = recovery_targets(
-                    zones, thermostats, plant.source_zone, rooms
-                )
-                choices = tuple(
-                    (target,) for target in _held_targets(node, slot, recovery)
-                )
             for targets in product(*choices):
-                if urgent:
-                    reason = "safety"
-                elif suppress and all(
+                if slot.price >= extreme and all(
                     thermostat_signal(room, target) == 0
                     for room, target in zip(rooms, targets, strict=True)
                 ):
@@ -368,30 +334,6 @@ def optimize(
                     reason,
                     electric,
                 )
-                safety_risk = any(
-                    after.air < z.safety + SAFETY_MARGIN
-                    and after.air < before.air + 0.02
-                    for z, before, after in zip(
-                        zones, node.states, trial.states, strict=True
-                    )
-                )
-                if safety_risk and not urgent:
-                    recovery = _held_targets(
-                        node,
-                        slot,
-                        recovery_targets(zones, thermostats, plant.source_zone, rooms),
-                    )
-                    trial = _transition(
-                        node,
-                        recovery,
-                        slot,
-                        zones,
-                        models,
-                        plant,
-                        minimum_seconds,
-                        "safety",
-                        electric,
-                    )
                 key = (
                     trial.targets,
                     tuple(

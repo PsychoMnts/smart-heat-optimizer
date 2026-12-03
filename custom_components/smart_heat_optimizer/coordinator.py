@@ -31,8 +31,8 @@ from .electricity import (
 )
 from .energy import HOURS, MeterHistory, Usage, summarize
 from .model import Parameters, Sample, fit, observe, prior
-from .optimizer import SAFETY_MARGIN, Plan, PlanStep, optimize, thermostat_load
-from .plant import Plant, Zone, comfort_targets, recovery_targets
+from .optimizer import Plan, PlanStep, optimize, thermostat_load
+from .plant import Plant, Zone, comfort_targets
 from .series import celsius, number, quarter_prices
 from .validation import needs_refit, validate
 
@@ -549,20 +549,13 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         if before.get("temperature") != after.get("temperature"):
             self._async_queue()
             return
-        zone = next(z for z in self.zones if z.entity_id == current.entity_id)
-
+        # Replan on loss or recovery of an indoor reading. Temperature control
+        # at the selected setpoint belongs to the thermostat.
         past, now = (
             celsius(attrs.get("current_temperature"), self.source.unit)
             for attrs in (before, after)
         )
-        if (past is None) != (now is None) or (
-            past is not None
-            and now is not None
-            and any(
-                (past <= guard) != (now <= guard)
-                for guard in (zone.safety, zone.safety + SAFETY_MARGIN)
-            )
-        ):
+        if (past is None) != (now is None):
             self._async_queue()
 
     @callback
@@ -663,26 +656,6 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 self.zones, live, now.timestamp()
             )
             targets = comfort_targets(self.zones, live)
-            cold = frozenset(
-                zone.entity_id
-                for zone, thermostat in zip(self.zones, live, strict=True)
-                if thermostat.writable
-                and thermostat.current is not None
-                and thermostat.current <= zone.safety
-            )
-            source_zone = self.plant.source_zone
-            if (reason == "safety" or cold) and all(
-                thermostat.current is not None for thermostat in live
-            ):
-                targets = recovery_targets(
-                    self.zones,
-                    live,
-                    self.plant.source_zone,
-                    tuple(thermostat.current for thermostat in live),
-                )
-            emergency = cold
-            if cold and source_zone is not None:
-                emergency |= {self.zones[source_zone].entity_id}
             failed, stale = await self.control.async_apply(
                 self.zones,
                 live,
@@ -690,7 +663,6 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 now,
                 self.source.thermostats,
                 excluded=excluded | manual,
-                emergency_zones=emergency,
                 continue_on_failure=True,
                 blocked=lambda: self._closing or self._hold_state() == "on",
             )
@@ -839,11 +811,6 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             refreshed = self.source.thermostats()
             if any(t.current is None or not t.writable for t in refreshed):
                 return await self._fallback(current, "missing_thermostat", overrides)
-            if any(
-                t.current <= zone.safety + SAFETY_MARGIN
-                for zone, t in zip(self.zones, refreshed, strict=True)
-            ):
-                return await self._fallback(current, "safety", overrides, plan=plan)
             failed, stale = await self.control.async_apply(
                 self.zones,
                 live,

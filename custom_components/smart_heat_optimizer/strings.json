@@ -52,7 +52,7 @@
           "comfort": "Comfort setpoint (°C)",
           "lower": "Lower comfort limit (°C)",
           "upper": "Upper comfort limit (°C)",
-          "safety": "Safety minimum (°C)",
+          "safety": "Minimum setpoint (°C)",
           "emitter": "Emitter type",
           "weight": "Relative heat distribution weight",
           "open_loop": "Always-open heating loop"
@@ -69,7 +69,7 @@
     "error": {
       "zone_count": "Select one to four different thermostats.",
       "price_order": "Set the low price below the high price and the high price below the extreme price.",
-      "temperature_order": "Set the safety minimum at least 0.3 °C below the lower limit and keep the comfort setpoint within its limits.",
+      "temperature_order": "Set the minimum setpoint at or below the lower comfort limit and keep the comfort setpoint within its limits.",
       "duplicate_meter": "Select each meter only once.",
       "invalid_meter_unit": "The sensor unit does not match this meter field."
     },
@@ -130,7 +130,7 @@
           "comfort": "Comfort setpoint (°C)",
           "lower": "Lower comfort limit (°C)",
           "upper": "Upper comfort limit (°C)",
-          "safety": "Safety minimum (°C)",
+          "safety": "Minimum setpoint (°C)",
           "emitter": "Emitter type",
           "weight": "Relative heat distribution weight",
           "open_loop": "Always-open heating loop"
@@ -147,7 +147,7 @@
     "error": {
       "zone_count": "Select one to four different thermostats.",
       "price_order": "Set the low price below the high price and the high price below the extreme price.",
-      "temperature_order": "Set the safety minimum at least 0.3 °C below the lower limit and keep the comfort setpoint within its limits.",
+      "temperature_order": "Set the minimum setpoint at or below the lower comfort limit and keep the comfort setpoint within its limits.",
       "duplicate_meter": "Select each meter only once.",
       "invalid_meter_unit": "The sensor unit does not match this meter field."
     }

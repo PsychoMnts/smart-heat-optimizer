@@ -65,12 +65,11 @@ def test_extreme_price_pauses_both_zones_after_unlock():
     assert plan.cost < plan.baseline_cost
 
 
-def test_safety_takes_precedence_over_extreme_price():
-    plan = solve([0.75] * 4, air=(20.0, 16.2), outside=-10)
-    assert plan.steps[0].reason == "safety"
-    assert plan.steps[0].targets == (21.0, 20.0)
+def test_extreme_price_leaves_heating_to_thermostat_at_minimum():
+    plan = solve([0.75] * 4, air=(20.0, 15.9), outside=-10)
+    assert plan.steps[0].reason == "setback"
+    assert all(item.targets == (16.0, 16.0) for item in plan.steps)
     assert plan.steps[0].electricity_kwh > 0
-    assert plan.steps[0].auxiliary_kwh > 0
 
 
 def test_cheap_preheat_and_expensive_setback():
@@ -102,12 +101,11 @@ def test_quantized_setpoints():
     assert thermostat.target_for(40) == 34.5
 
 
-def test_safety_can_call_the_sole_source_for_another_zone():
+def test_cold_zone_does_not_raise_the_source_thermostat():
     plant = Plant(8.0, 4.0, 0.08, -5.0, 0.65, 0.0, 0)
-    plan = solve([0.75], air=(21.1, 16.2), plant=plant)
-    assert plan.steps[0].reason == "safety"
-    assert plan.steps[0].targets == (21.5, 20.0)
-    assert plan.steps[0].electricity_kwh > 0
+    plan = solve([0.75], air=(21.1, 15.9), plant=plant)
+    assert plan.steps[0].targets == (16.0, 16.0)
+    assert plan.steps[0].electricity_kwh == 0
 
 
 def test_optimizer_uses_learned_electricity_in_cost_and_preheat_choice():

@@ -88,7 +88,6 @@ class Control:
                         awaiting=False,
                         at=0,
                         owned=bool(record.get("before_owned")),
-                        emergency=bool(record.get("before_emergency")),
                     )
                     dirty = True
                     lost = True
@@ -140,7 +139,6 @@ class Control:
         *,
         excluded: set[str] = frozenset(),
         owned_only: bool = False,
-        emergency_zones: frozenset[str] = frozenset(),
         blocked=None,
         continue_on_failure: bool = False,
     ) -> tuple[bool, bool]:
@@ -171,18 +169,16 @@ class Control:
                     old["owned"] = False
                     await self.store.async_save(deepcopy(self.payload))
                 continue
-            emergency = entity_id in emergency_zones and target > live.target
-            if now.timestamp() < self._last_change(old) + self.settings[
-                "min_change_minutes"
-            ] * 60 and (not emergency or old.get("emergency")):
+            if (
+                now.timestamp()
+                < self._last_change(old) + self.settings["min_change_minutes"] * 60
+            ):
                 continue
             self.records[entity_id] = {
                 "expected": target,
                 "before": live.target,
                 "before_owned": bool(old.get("owned")),
-                "before_emergency": bool(old.get("emergency")),
                 "hold_at": self._last_change(old),
-                "emergency": emergency,
                 "at": now.timestamp(),
                 "awaiting": True,
                 "owned": not self.matches(target, live.target_for(zone.comfort)),

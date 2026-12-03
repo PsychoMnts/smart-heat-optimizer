@@ -532,36 +532,35 @@ async def test_tomorrow_cost_requires_full_local_day(hass, monkeypatch, day, slo
     await coordinator.async_shutdown()
 
 
-async def test_live_three_hour_lock_preserves_setpoints_and_permits_one_safety_raise(
-    hass, monkeypatch
-):
+async def test_live_three_hour_lock_has_no_temperature_exception(hass, monkeypatch):
     monkeypatch.setattr(DataSource, "async_history", AsyncMock(return_value=[]))
     calls = setup_entities(hass)
-    entry = create_entry({**settings(simulation=False), "min_change_minutes": 180})
+    config = settings(simulation=False)
+    for zone in config["zones"]:
+        zone["safety"] = 18
+    entry = create_entry({**config, "min_change_minutes": 180})
     coordinator = HeatCoordinator(hass, entry)
     coordinator.models = tuple(replace(p, confidence=0.8) for p in coordinator.priors)
     await coordinator.async_config_entry_first_refresh()
-    assert calls == [("living", 16), ("bath", 16)]
+    initial_calls = [("living", 18), ("bath", 18)]
+    assert calls == initial_calls
+
+    set_thermostat(hass, "bath", 18, current=17.9)
+    await coordinator.async_refresh()
+    assert coordinator.data.plan.steps[0].targets == (18, 18)
+    assert calls == initial_calls
 
     hass.states.async_remove("sensor.tariff")
     await coordinator.async_refresh()
     assert coordinator.data.reason == "missing_prices"
-    assert len(calls) == 2
-
-    set_thermostat(hass, "bath", 16, current=15.9)
-    await coordinator.async_refresh()
-    assert calls == [("living", 16), ("bath", 16), ("bath", 20)]
-
-    set_prices(hass, 0.84)
-    await coordinator.async_refresh()
-    assert len(calls) == 3
+    assert calls == initial_calls
     await coordinator.async_stop()
 
     loaded = HeatCoordinator(hass, entry)
     await loaded._async_setup()
-    deadlines = loaded.control.unlock(loaded.zones)
     assert all(
-        deadline > datetime.now(UTC).timestamp() + 10700 for deadline in deadlines
+        deadline > datetime.now(UTC).timestamp() + 10700
+        for deadline in loaded.control.unlock(loaded.zones)
     )
     await loaded.async_stop()
-    assert len(calls) == 3
+    assert calls == initial_calls

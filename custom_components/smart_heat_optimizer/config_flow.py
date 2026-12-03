@@ -150,7 +150,7 @@ class SetupSteps:
         entity_id = self._zone_ids[len(self._zones)]
         errors = {}
         if user_input is not None:
-            if user_input["safety"] + 0.3 > user_input["lower"] or not (
+            if user_input["safety"] > user_input["lower"] or not (
                 user_input["lower"] <= user_input["comfort"] <= user_input["upper"]
             ):
                 errors["base"] = "temperature_order"

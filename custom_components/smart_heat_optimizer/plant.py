@@ -102,21 +102,3 @@ def comfort_targets(
     return tuple(
         t.target_for(z.comfort) for z, t in zip(zones, thermostats, strict=True)
     )
-
-
-def recovery_targets(
-    zones: tuple[Zone, ...],
-    thermostats: tuple[Thermostat, ...],
-    source_zone: int | None,
-    rooms: tuple[float, ...],
-) -> tuple[float, ...]:
-    """Let a sole source thermostat call for heat within its own comfort band."""
-    targets = comfort_targets(zones, thermostats)
-    if source_zone is None:
-        return targets
-    source = thermostats[source_zone]
-    upper = source.target_for(zones[source_zone].upper, -1)
-    call_target = source.target_for(rooms[source_zone] + 0.25, 1)
-    result = list(targets)
-    result[source_zone] = max(result[source_zone], min(upper, call_target))
-    return tuple(result)
