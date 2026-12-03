@@ -88,6 +88,7 @@ class Control:
                         awaiting=False,
                         at=0,
                         owned=bool(record.get("before_owned")),
+                        priority_used=bool(record.get("before_priority_used")),
                     )
                     dirty = True
                     lost = True
@@ -129,6 +130,13 @@ class Control:
             for zone in zones
         )
 
+    def priority_used(self, zones: tuple[Zone, ...]) -> tuple[bool, ...]:
+        """Return persisted interruptions for the current holds."""
+        return tuple(
+            bool(self.records.get(zone.entity_id, {}).get("priority_used"))
+            for zone in zones
+        )
+
     async def async_apply(
         self,
         zones: tuple[Zone, ...],
@@ -139,6 +147,7 @@ class Control:
         *,
         excluded: set[str] = frozenset(),
         owned_only: bool = False,
+        priority_zones: frozenset[str] = frozenset(),
         blocked=None,
         continue_on_failure: bool = False,
     ) -> tuple[bool, bool]:
@@ -169,15 +178,21 @@ class Control:
                     old["owned"] = False
                     await self.store.async_save(deepcopy(self.payload))
                 continue
-            if (
+            locked = (
                 now.timestamp()
                 < self._last_change(old) + self.settings["min_change_minutes"] * 60
-            ):
+            )
+            priority = (
+                locked and entity_id in priority_zones and not old.get("priority_used")
+            )
+            if locked and not priority:
                 continue
             self.records[entity_id] = {
                 "expected": target,
                 "before": live.target,
                 "before_owned": bool(old.get("owned")),
+                "before_priority_used": bool(old.get("priority_used")),
+                "priority_used": priority,
                 "hold_at": self._last_change(old),
                 "at": now.timestamp(),
                 "awaiting": True,

@@ -8,12 +8,14 @@ from time import monotonic
 
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.recorder.history import get_significant_states
-from homeassistant.core import HomeAssistant, State
+from homeassistant.components.weather.const import DATA_COMPONENT as WEATHER_COMPONENT
+from homeassistant.components.weather.const import WeatherEntityFeature
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.recorder import get_instance
 from homeassistant.util import dt as dt_util
 
-from .const import SLOT_SECONDS
+from .const import DEFAULTS, SLOT_SECONDS
 from .energy import (
     HOURS,
     MAX_METER_GAP,
@@ -21,6 +23,7 @@ from .energy import (
     MeterHistory,
     Reading,
     aggregate_meters,
+    auxiliary_meter,
     meter_pairs,
 )
 from .model import Sample, clamp
@@ -105,6 +108,9 @@ class DataSource:
         self.weather_cache = ()
         self.weather_cached_at = float("-inf")
         self.meters = meter_pairs(settings)
+        self.auxiliary_meter = auxiliary_meter(settings)
+        self._weather_entity = None
+        self._weather_unsubscribe = None
         self.meter_ids = [settings[key] for key in METER_FIELDS if settings.get(key)]
         self.price_zone = dt_util.get_time_zone(hass.config.time_zone) or UTC
 
@@ -128,6 +134,62 @@ class DataSource:
             self.settings["price_multiplier"],
             self.settings["price_offset"],
         )
+
+    @callback
+    def async_watch_weather(self, on_change) -> None:
+        """Subscribe to the configured provider's hourly forecast updates."""
+        component = self.hass.data.get(WEATHER_COMPONENT)
+        source = (
+            component.get_entity(self.settings["weather_entity"]) if component else None
+        )
+        if source is self._weather_entity:
+            return
+        self.async_unwatch_weather()
+        if source is None or not (
+            (source.supported_features or 0) & WeatherEntityFeature.FORECAST_HOURLY
+        ):
+            return
+        self._weather_entity = source
+
+        @callback
+        def forecast_changed(forecast) -> None:
+            weather = self.hass.states.get(self.settings["weather_entity"])
+            unit = (
+                weather.attributes.get("temperature_unit", self.unit)
+                if weather
+                else self.unit
+            )
+            points = weather_points(forecast or [], unit)
+            if points != self.weather_cache:
+                self.weather_cache = points
+                self.weather_cached_at = monotonic() if points else float("-inf")
+                on_change()
+
+        self._weather_unsubscribe = source.async_subscribe_forecast(
+            "hourly", forecast_changed
+        )
+
+    @callback
+    def async_unwatch_weather(self) -> None:
+        if self._weather_unsubscribe is not None:
+            self._weather_unsubscribe()
+            self._weather_unsubscribe = None
+        self._weather_entity = None
+
+    def live_power(self, pairs, now: datetime) -> float | None:
+        """Read a simultaneous power measurement only if every circuit reports."""
+        values = []
+        for power, _ in pairs:
+            state = self.hass.states.get(power) if power else None
+            value = (
+                power_kw(state.state, state.attributes.get("unit_of_measurement", ""))
+                if state and (now - state.last_reported).total_seconds() <= 300
+                else None
+            )
+            if value is None or value > self.plant.meter_limit:
+                return None
+            values.append(value)
+        return sum(values) if values else None
 
     async def async_slots(self, now: datetime) -> tuple[Slot, ...]:
         """Collect forecasts and construct the contiguous planning horizon."""
@@ -177,7 +239,14 @@ class DataSource:
             "unavailable",
         ):
             solar = solar_intervals(solar_state.attributes, now)
-        slots = make_slots(now, prices, points, solar, self.settings["extreme_price"])
+        slots = make_slots(
+            now,
+            prices,
+            points,
+            solar,
+            self.settings["extreme_price"],
+            extend_weather=True,
+        )
         if not slots:
             raise MissingData("missing_forecast")
         return slots
@@ -215,9 +284,11 @@ class DataSource:
                 raise MissingData("Recorder database is unavailable")
             return await recorder.async_add_executor_job(job, *args)
 
-    async def async_history(self, now: datetime) -> list[Sample]:
-        """Read and resample roughly ten days of relevant Recorder history."""
-        return await self._async_recorder_job(self._history, now)
+    async def async_history(
+        self, now: datetime, start: datetime | None = None
+    ) -> list[Sample]:
+        """Read the configured history or an incremental Recorder window."""
+        return await self._async_recorder_job(self._history, now, start)
 
     async def async_measurements(self, now: datetime, first: int) -> MeterHistory:
         """Read metered electricity, produced heat and applied thermostat targets."""
@@ -302,9 +373,23 @@ class DataSource:
                 rooms[tick] = measured
             if len(matched) == len(zone_ids):
                 targets[tick] = tuple(matched)
-        return MeterHistory(electric, thermal, targets, rooms)
+        auxiliary = self._auxiliary_history(readings, first, end)
+        return MeterHistory(electric, thermal, targets, rooms, auxiliary)
 
-    def _history(self, now: datetime) -> list[Sample]:
+    def _auxiliary_history(self, readings, first: int, end: int) -> dict[int, float]:
+        return (
+            aggregate_meters(
+                (self.auxiliary_meter,),
+                readings,
+                first,
+                end,
+                self.plant.meter_limit,
+            )
+            if self.auxiliary_meter
+            else {}
+        )
+
+    def _history(self, now: datetime, start: datetime | None = None) -> list[Sample]:
         outdoor = self.settings.get("outdoor_entity") or self.settings["weather_entity"]
         power = self._legacy_heat_proxy()
         ids = list(
@@ -316,7 +401,9 @@ class DataSource:
                 ]
             )
         )
-        start = now - timedelta(days=10)
+        start = start or now - timedelta(
+            days=self.settings.get("training_days", DEFAULTS["training_days"])
+        )
         history = get_significant_states(
             self.hass,
             start,
@@ -332,8 +419,22 @@ class DataSource:
         )
         first = (int(start.timestamp()) // SLOT_SECONDS + 1) * SLOT_SECONDS
         last = int(now.timestamp()) // SLOT_SECONDS * SLOT_SECONDS
+        readings = self._readings(history)
         electric = aggregate_meters(
-            self.meters, self._readings(history), first, last, self.plant.meter_limit
+            self.meters, readings, first, last, self.plant.meter_limit
+        )
+        auxiliary = self._auxiliary_history(readings, first, last)
+        thermal_id = self.settings.get("thermal_entity")
+        thermal = (
+            aggregate_meters(
+                ((thermal_id, thermal_id),),
+                readings,
+                first,
+                last,
+                self.plant.thermal_kw * 2,
+            )
+            if thermal_id
+            else {}
         )
         samples = []
         cursor = 0
@@ -360,12 +461,32 @@ class DataSource:
                         else None
                     )
                     measured = electric.get(initial.timestamp)
+                    backup = auxiliary.get(initial.timestamp)
+                    produced = thermal.get(initial.timestamp)
+                    if produced is None and measured is not None:
+                        resistive = min(measured, backup) if backup is not None else 0
+                        produced = (measured - resistive) * self.plant.cop(
+                            initial.outside
+                        ) + resistive
+                    if produced is not None:
+                        total_heat = sum(heat)
+                        if total_heat > 0.05:
+                            kw = min(produced / HOURS, self.plant.thermal_kw * 1.5)
+                            heat = tuple(value * kw / total_heat for value in heat)
+                        elif produced > 0.1:
+                            # Consumption with no zone call may be domestic hot water.
+                            observed = (False,) * len(self.zones)
                     samples.append(
                         replace(
                             initial,
                             heat=heat,
                             observed=observed,
                             targets=targets,
+                            available=tuple(
+                                all(item.available[i] for item in block)
+                                for i in range(len(self.zones))
+                            ),
+                            auxiliary_kw=backup / HOURS if backup is not None else None,
                             electricity_kw=measured / HOURS
                             if measured is not None
                             else None,
@@ -385,13 +506,17 @@ class DataSource:
         climates = [
             thermostat(states.get(zone.entity_id), self.unit) for zone in self.zones
         ]
-        if outside is None or any(climate.current is None for climate in climates):
+        if outside is None or all(climate.current is None for climate in climates):
             return None
         signals = []
         for climate in climates:
             if climate.heating is not None:
                 signals.append(float(climate.heating))
-            elif climate.target is not None and climate.writable:
+            elif (
+                climate.current is not None
+                and climate.target is not None
+                and climate.writable
+            ):
                 signals.append(thermostat_signal(climate.current, climate.target))
             else:
                 signals.append(0.0)
@@ -410,18 +535,29 @@ class DataSource:
         elif outside > self.plant.aux_below:
             estimate = min(estimate, self.plant.capacity(outside))
         observed = tuple(
-            all(climate.heating is not None for climate in climates)
+            climate.current is not None
+            and climate.heating is not None
+            and (
+                self.plant.source_zone is None
+                or climates[self.plant.source_zone].heating is not None
+            )
             and (not power or kw is not None)
             and (kw is None or kw < 0.10 or source > 0)
-            for _ in climates
+            for climate in climates
         )
         return Sample(
             tick,
-            tuple(climate.current for climate in climates),
+            tuple(
+                climate.current if climate.current is not None else zone.comfort
+                for zone, climate in zip(self.zones, climates, strict=True)
+            ),
             outside,
             tuple(flow * estimate for flow in flows),
             observed,
             tuple(climate.target for climate in climates)
-            if all(climate.writable for climate in climates)
+            if all(
+                climate.writable and climate.current is not None for climate in climates
+            )
             else None,
+            available=tuple(climate.current is not None for climate in climates),
         )

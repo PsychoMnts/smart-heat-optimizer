@@ -119,3 +119,30 @@ def test_observations_are_joined_without_rewriting_forecasts(tmp_path):
     assert needs_refit(validate(rows * 9, applied_only=True)) is False
     assert needs_refit(validate(rows * 16, applied_only=True)) is True
     assert archive.reference("2026-12-02")["steps"] == data["steps"]
+
+
+def test_training_history_is_compact_and_does_not_change_forecasts(tmp_path):
+    archive = Archive(tmp_path / "training.sqlite", 30)
+    archive.initialize()
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    end = start + timedelta(hours=3)
+    plan = _plan(start)
+    archive.append(start, "2026-11-01", "rolling", plan)
+    for minute, loss in [(0, 0.19), (15, 0.18), (60, 0.16)]:
+        archive.save_training(
+            start + timedelta(minutes=minute),
+            {"parameters": {"climate.living": {"loss": loss}}},
+        )
+    history = archive.training_series(int(start.timestamp()), int(end.timestamp()))
+    assert [row["timestamp_ms"] for row in history] == [
+        time_ms(start + timedelta(minutes=15)),
+        time_ms(start + timedelta(hours=1)),
+    ]
+    assert [row["parameters"]["climate.living"]["loss"] for row in history] == [
+        0.18,
+        0.16,
+    ]
+    assert archive.reference("2026-11-01")["steps"] == plan["steps"]
+    new = start + timedelta(days=31)
+    archive.append(new, "2026-12-02", "rolling", _plan(new))
+    assert archive.training_series(int(start.timestamp()), int(end.timestamp())) == []

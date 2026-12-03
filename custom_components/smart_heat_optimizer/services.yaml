@@ -1,0 +1,3 @@
+train:
+  name: Train models
+  description: Read Home Assistant history and check whether the thermal and electricity models can be improved.

@@ -30,7 +30,13 @@
           "power_entity_2": "Outdoor unit 2: electrical power (W or kW)",
           "energy_entity_2": "Outdoor unit 2: cumulative electricity (Wh or kWh)",
           "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)",
-          "retention_days": "Forecast retention (days)"
+          "retention_days": "Forecast retention (days)",
+          "shared_meter": "One shared meter for the outdoor units",
+          "aux_power_entity": "Auxiliary heat: electrical power (W or kW)",
+          "aux_energy_entity": "Auxiliary heat: cumulative electricity (Wh or kWh)",
+          "aux_in_total": "Auxiliary electricity is included in the main meters",
+          "training_days": "Recorder training window (days)",
+          "priority_overrides": "Allow a priority change during the minimum hold"
         },
         "data_description": {
           "price_entity": "Select a tariff sensor with time-series attributes for today and tomorrow.",
@@ -42,7 +48,13 @@
           "energy_entity": "The counter takes precedence over power for the same unit.",
           "power_entity_2": "Use only for a separate, non-overlapping electrical circuit.",
           "energy_entity_2": "The counter takes precedence over power for the same unit.",
-          "thermal_entity": "Optional. The thermal meter must cover the same equipment as the electrical meters to measure COP."
+          "thermal_entity": "Optional. The thermal meter must cover the same equipment as the electrical meters to measure COP.",
+          "shared_meter": "Use the power and/or energy fields for unit 1 only.",
+          "aux_power_entity": "Optional. Use the same circuit as the auxiliary energy counter.",
+          "aux_energy_entity": "Optional. The counter takes precedence over power for this circuit.",
+          "aux_in_total": "Turn on if the other selected meters already include auxiliary electricity.",
+          "training_days": "Only history still available in Home Assistant Recorder can be used.",
+          "priority_overrides": "At most one change per hold for a sustained extreme price, a clear comfort violation or an invalid setpoint below the configured minimum."
         }
       },
       "zone": {
@@ -71,7 +83,9 @@
       "price_order": "Set the low price below the high price and the high price below the extreme price.",
       "temperature_order": "Set the minimum setpoint at or below the lower comfort limit and keep the comfort setpoint within its limits.",
       "duplicate_meter": "Select each meter only once.",
-      "invalid_meter_unit": "The sensor unit does not match this meter field."
+      "invalid_meter_unit": "The sensor unit does not match this meter field.",
+      "shared_meter_overlap": "Clear the fields for unit 2 when using a shared meter.",
+      "auxiliary_requires_meter": "Also select a meter for the outdoor units."
     },
     "abort": {
       "already_configured": "Smart Heat Optimizer is already configured."
@@ -108,7 +122,13 @@
           "power_entity_2": "Outdoor unit 2: electrical power (W or kW)",
           "energy_entity_2": "Outdoor unit 2: cumulative electricity (Wh or kWh)",
           "thermal_entity": "Total delivered heat (W, kW, Wh or kWh)",
-          "retention_days": "Forecast retention (days)"
+          "retention_days": "Forecast retention (days)",
+          "shared_meter": "One shared meter for the outdoor units",
+          "aux_power_entity": "Auxiliary heat: electrical power (W or kW)",
+          "aux_energy_entity": "Auxiliary heat: cumulative electricity (Wh or kWh)",
+          "aux_in_total": "Auxiliary electricity is included in the main meters",
+          "training_days": "Recorder training window (days)",
+          "priority_overrides": "Allow a priority change during the minimum hold"
         },
         "data_description": {
           "price_entity": "Select a tariff sensor with time-series attributes for today and tomorrow.",
@@ -120,7 +140,13 @@
           "energy_entity": "The counter takes precedence over power for the same unit.",
           "power_entity_2": "Use only for a separate, non-overlapping electrical circuit.",
           "energy_entity_2": "The counter takes precedence over power for the same unit.",
-          "thermal_entity": "Optional. The thermal meter must cover the same equipment as the electrical meters to measure COP."
+          "thermal_entity": "Optional. The thermal meter must cover the same equipment as the electrical meters to measure COP.",
+          "shared_meter": "Use the power and/or energy fields for unit 1 only.",
+          "aux_power_entity": "Optional. Use the same circuit as the auxiliary energy counter.",
+          "aux_energy_entity": "Optional. The counter takes precedence over power for this circuit.",
+          "aux_in_total": "Turn on if the other selected meters already include auxiliary electricity.",
+          "training_days": "Only history still available in Home Assistant Recorder can be used.",
+          "priority_overrides": "At most one change per hold for a sustained extreme price, a clear comfort violation or an invalid setpoint below the configured minimum."
         }
       },
       "zone": {
@@ -149,7 +175,9 @@
       "price_order": "Set the low price below the high price and the high price below the extreme price.",
       "temperature_order": "Set the minimum setpoint at or below the lower comfort limit and keep the comfort setpoint within its limits.",
       "duplicate_meter": "Select each meter only once.",
-      "invalid_meter_unit": "The sensor unit does not match this meter field."
+      "invalid_meter_unit": "The sensor unit does not match this meter field.",
+      "shared_meter_overlap": "Clear the fields for unit 2 when using a shared meter.",
+      "auxiliary_requires_meter": "Also select a meter for the outdoor units."
     }
   },
   "selector": {
@@ -185,7 +213,8 @@
           "optimizer_error": "Optimizer error",
           "actuation_error": "Thermostat command failed",
           "waiting_for_thermostat": "Waiting for thermostat acknowledgement",
-          "replanning": "Replanning from latest readings"
+          "replanning": "Replanning from latest readings",
+          "partial_learning": "Some zones are still learning"
         }
       },
       "savings": {
@@ -223,6 +252,9 @@
       },
       "validation": {
         "name": "Temperature error yesterday"
+      },
+      "auxiliary_energy_today": {
+        "name": "Measured auxiliary electricity today"
       }
     }
   }

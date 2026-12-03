@@ -26,6 +26,7 @@ REASONS = (
     "safety",
     "simulation",
     "learning",
+    "partial_learning",
     "manual_override",
     "missing_override",
     "missing_thermostat",
@@ -90,6 +91,13 @@ ENERGY = (
 )
 COP = SensorEntityDescription(key="actual_cop", translation_key="actual_cop")
 
+AUXILIARY_ENERGY = SensorEntityDescription(
+    key="auxiliary_energy_today",
+    translation_key="auxiliary_energy_today",
+    device_class=SensorDeviceClass.ENERGY,
+    native_unit_of_measurement="kWh",
+)
+
 ZONE = (
     SensorEntityDescription(
         key="temperature",
@@ -122,6 +130,8 @@ async def async_setup_entry(
     measured = ENERGY if coordinator.source.meters else ()
     if measured and coordinator.settings.get("thermal_entity"):
         measured = (*measured, COP)
+    if coordinator.source.auxiliary_meter:
+        measured = (*measured, AUXILIARY_ENERGY)
     async_add_entities(
         [
             *(
@@ -202,6 +212,8 @@ class HeatSensor(CoordinatorEntity[HeatCoordinator], SensorEntity):
             return usage.actual_kwh
         if key == "actual_cost_today":
             return usage.actual_cost
+        if key == "auxiliary_energy_today":
+            return usage.auxiliary_kwh
         if key == "actual_cop":
             return usage.cop
         if key == "energy_deviation":

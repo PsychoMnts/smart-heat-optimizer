@@ -25,19 +25,20 @@ from .data import DataSource, MissingData
 from .electricity import (
     ElectricityModel,
     estimate_kw,
+    fit_auxiliary_ratio,
     fit_electricity,
     heating_rate,
     load_features,
 )
 from .energy import HOURS, MeterHistory, Usage, summarize
-from .model import Parameters, Sample, fit, observe, prior
-from .optimizer import Plan, PlanStep, optimize, thermostat_load
+from .model import Parameters, Sample, clamp, fit, observe, prior, thermal_evidence
+from .optimizer import Plan, PlanStep, optimize, priority_target, thermostat_load
 from .plant import Plant, Zone, comfort_targets
 from .series import celsius, number, quarter_prices
+from .training import MIN_NEW_SAMPLES, model_report, ready_zones, sample_count
 from .validation import needs_refit, validate
 
 _LOGGER = logging.getLogger(__name__)
-MIN_CONFIDENCE = 0.45
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +101,10 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         self._refresh_needed = False
         self._cancel_ack: CALLBACK_TYPE | None = None
         self._next_training = 0.0
+        self.training_reports: dict[str, dict] = {}
+        self._training_started = False
+        self._history_end: datetime | None = None
+        self._training_in_progress = False
         self._retry_after = 0.0
         self._explicit_hold = False
         self._closing = False
@@ -160,8 +165,14 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             for key, value in self.payload["control"].items()
             if isinstance(value, dict)
         }
+        reports = self.payload.get("training")
+        if isinstance(reports, dict):
+            self.training_reports = {
+                key: value for key, value in reports.items() if isinstance(value, dict)
+            }
         signature = self._model_signature()
-        if self.payload.get("signature") == signature:
+        stored_signature = self.payload.get("signature")
+        if self._thermal_signature(stored_signature) == signature:
             try:
                 self.models = tuple(
                     Parameters.load(item, len(self.zones))
@@ -171,12 +182,28 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     self.models = self.priors
             except (KeyError, TypeError, ValueError, OverflowError):
                 self.models = self.priors
-        if self.payload.get("electric_signature") == self._electric_signature():
+        if self.models == self.priors:
+            self.training_reports = {
+                name: report
+                for name, report in self.training_reports.items()
+                if name == "electricity"
+            }
+        stored_electric = self.payload.get("electric_signature")
+        if isinstance(stored_electric, list) and len(stored_electric) == 2:
+            stored_electric = [
+                self._thermal_signature(stored_electric[0]),
+                stored_electric[1],
+            ]
+        if stored_electric == self._electric_signature():
             try:
                 self.electric = ElectricityModel.load(self.payload["electric_model"])
+                aux_scope = list(self.source.auxiliary_meter or ())
+                if self.payload.get("aux_scope") != aux_scope:
+                    self.electric = replace(self.electric, aux_ratio=None)
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
         else:
+            self.training_reports.pop("electricity", None)
             self.payload.pop("energy_predictions", None)
             self.payload.pop("electric_model", None)
         for key in ("energy_predictions", "energy_tariffs"):
@@ -217,7 +244,6 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     "source_entity",
                     "weather_entity",
                     "outdoor_entity",
-                    "power_entity",
                     "thermal_kw",
                     "cop_at_7",
                     "cop_slope",
@@ -226,6 +252,15 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 )
             ),
         ]
+
+    @staticmethod
+    def _thermal_signature(value):
+        """Map pre-1.3 storage without resetting fit parameters on meter changes."""
+        return (
+            value[:4] + value[5:]
+            if isinstance(value, list) and len(value) == 10
+            else value
+        )
 
     def _electric_signature(self) -> list:
         return [self._model_signature(), [list(pair) for pair in self.source.meters]]
@@ -283,6 +318,8 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     "rooms": [round(value, 3) for value in step.rooms],
                     "targets": step.targets,
                     "reason": step.reason,
+                    "confidence": round(step.slot.confidence, 3),
+                    "priority": list(step.priority),
                 }
                 for step in plan.steps
             ],
@@ -353,7 +390,11 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             )
             tariffs = old | tariffs
         zone_ids = [zone.entity_id for zone in self.zones]
-        for tick in measurements.rooms.keys() | measurements.electric.keys():
+        for tick in (
+            measurements.rooms.keys()
+            | measurements.electric.keys()
+            | measurements.auxiliary.keys()
+        ):
             if tick < first:
                 continue
             row = {"rooms": measurements.rooms.get(tick, {})}
@@ -366,6 +407,8 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 row["energy"] = round(energy, 6)
                 if str(tick) in tariffs:
                     row["cost"] = round(energy * tariffs[str(tick)], 6)
+            if tick in measurements.auxiliary:
+                row["auxiliary"] = round(measurements.auxiliary[tick], 6)
             values[tick] = row
         await self.hass.async_add_executor_job(self.archive.save_actuals, values)
         # Reassess yesterday and today's completed slots at most once per hour.
@@ -510,21 +553,24 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             except Exception:
                 _LOGGER.debug("Could not save an energy forecast", exc_info=True)
 
-    def _fit_electricity(
-        self, samples: list[Sample], previous: ElectricityModel | None
-    ) -> ElectricityModel | None:
+    def _electrical_rows(
+        self, samples: list[Sample]
+    ) -> tuple[list, list[int], list[tuple[float, float]]]:
         rows = []
+        usable = []
+        auxiliary = []
         for before, sample in pairwise(samples):
             if (
                 sample.electricity_kw is None
                 or sample.targets is None
                 or sample.timestamp - before.timestamp != SLOT_SECONDS
+                or (before.available and not all(before.available))
             ):
                 continue
             demand, _ = thermostat_load(
                 self.zones, sample.rooms, sample.targets, self.plant.source_zone
             )
-            _, _, base = self.plant.output(demand, sample.outside)
+            _, backup, base = self.plant.output(demand, sample.outside)
             features = load_features(
                 base,
                 sample.outside,
@@ -534,7 +580,138 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 demand,
             )
             rows.append((features, sample.electricity_kw))
-        return fit_electricity(rows, previous, self.plant.meter_limit)
+            usable.append(sample.timestamp)
+            if sample.auxiliary_kw is not None and backup >= 0.08:
+                auxiliary.append((backup, sample.auxiliary_kw))
+        return rows, usable, auxiliary
+
+    def _evaluate_training(
+        self, samples: list[Sample], now: float, start: float, force: bool
+    ):
+        models = []
+        reports = {}
+        expected = sample_count(now, start)
+        for index, (zone, base, old) in enumerate(
+            zip(self.zones, self.priors, self.models, strict=True)
+        ):
+            key = zone.entity_id
+            previous = self.training_reports.get(key, {})
+            usable = [
+                sample.timestamp for sample in samples[:-1] if sample.observed[index]
+            ]
+            watermark = number(previous.get("watermark")) or 0
+            checked = (
+                force
+                or not previous
+                or sum(tick > watermark for tick in usable) >= MIN_NEW_SAMPLES
+            )
+            if checked:
+                _, _, reason = thermal_evidence(samples, index)
+                model = fit(samples, index, base, old)
+                if model != old:
+                    reason = None
+                elif reason is None:
+                    reason = "no_improvement" if old.samples else "validation_failed"
+            else:
+                model, reason = old, "awaiting_data"
+            models.append(model)
+            reports[key] = model_report(
+                previous,
+                usable,
+                expected,
+                now,
+                confidence=model.confidence,
+                samples=model.samples,
+                rmse=model.error,
+                reason=reason,
+                checked=checked,
+                accepted=model != old,
+            )
+        old = self.electric
+        electric = old
+        previous = self.training_reports.get("electricity", {})
+        rows, usable, auxiliary = self._electrical_rows(samples)
+        watermark = number(previous.get("watermark")) or 0
+        checked = (
+            force
+            or not previous
+            or sum(tick > watermark for tick in usable) >= MIN_NEW_SAMPLES
+        )
+        reason = "no_meter" if not self.source.meters else "awaiting_data"
+        if self.source.meters and checked:
+            if len(rows) < 48:
+                reason = "insufficient_history"
+            else:
+                reason = "no_improvement" if old else "validation_failed"
+            electric = fit_electricity(rows, old, self.plant.meter_limit)
+            if (
+                electric
+                and (ratio := fit_auxiliary_ratio(auxiliary, electric.aux_ratio))
+                != electric.aux_ratio
+            ):
+                electric = replace(electric, aux_ratio=ratio)
+            if electric != old:
+                reason = None
+        reports["electricity"] = model_report(
+            previous,
+            usable,
+            expected,
+            now,
+            confidence=(
+                clamp(1 - electric.rmse_kw / self.plant.meter_limit, 0, 1)
+                * min(1.0, electric.samples / 96)
+            )
+            if electric
+            else 0.0,
+            samples=electric.samples if electric else 0,
+            rmse=electric.rmse_kw if electric else None,
+            reason=reason,
+            checked=checked,
+            accepted=electric != old,
+        )
+        return tuple(models), electric, reports
+
+    @callback
+    def async_train_now(self, *, force: bool = True) -> bool:
+        """Queue a single training pass, independent from planning and simulation."""
+        if self._closing or (self._training is not None and not self._training.done()):
+            return False
+        now = datetime.now(UTC)
+        self._next_training = (int(now.timestamp()) // 3600 + 1) * 3600
+        self._training_in_progress = True
+        self._training = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_train(now, force),
+            f"{DOMAIN} recorder training",
+        )
+        self.async_update_listeners()
+        return True
+
+    def training_payload(self) -> dict:
+        return {
+            "running": self._training_in_progress,
+            "next_training": self._next_training or None,
+            "history_days": self.settings["training_days"],
+            "source_zone": self.zones[self.plant.source_zone].entity_id
+            if self.plant.source_zone is not None
+            else None,
+            "models": self.training_reports,
+            "parameters": {
+                zone.entity_id: asdict(model)
+                for zone, model in zip(self.zones, self.models, strict=True)
+            },
+            "validation": self.validation_summary,
+            "active_zones": dict(
+                zip(
+                    (zone.entity_id for zone in self.zones),
+                    ready_zones(
+                        tuple(model.confidence for model in self.models),
+                        self.plant.source_zone,
+                    ),
+                    strict=True,
+                )
+            ),
+        }
 
     @callback
     def async_start(self) -> None:
@@ -563,6 +740,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             )
         )
 
+        self.source.async_watch_weather(self._async_queue)
         self._async_schedule_ack()
 
     @callback
@@ -582,6 +760,9 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
 
     @callback
     def _async_external(self, event: Event) -> None:
+        if event.data.get("entity_id") == self.settings["weather_entity"]:
+            self.source.async_watch_weather(self._async_queue)
+            self.source.weather_cached_at = float("-inf")
         self._async_queue()
 
     @callback
@@ -602,6 +783,14 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         )
         if (past is None) != (now is None):
             self._async_queue()
+        elif (
+            self.settings["priority_overrides"] and past is not None and now is not None
+        ):
+            zone = next(
+                zone for zone in self.zones if zone.entity_id == event.data["entity_id"]
+            )
+            if past >= zone.lower - 0.3 > now:
+                self._async_queue()
 
     @callback
     def _async_tick(self, now: datetime) -> None:
@@ -634,27 +823,47 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         state = self.hass.states.get(entity_id)
         return state.state if state and state.state in ("on", "off") else "unavailable"
 
-    async def _async_train(self, now: datetime) -> None:
+    async def _async_train(self, now: datetime, force: bool = False) -> None:
         try:
-            samples = await self.source.async_history(now)
+            start = now - timedelta(days=self.settings["training_days"])
+            cutoff = int(start.timestamp())
+            if self._history_end is None:
+                rows = await self.source.async_history(now)
+            else:
+                rows = await self.source.async_history(
+                    now, max(start, self._history_end - timedelta(hours=1))
+                )
+            merged = {
+                sample.timestamp: sample
+                for sample in self.history
+                if sample.timestamp >= cutoff
+            }
+            merged.update(
+                {
+                    sample.timestamp: sample
+                    for sample in rows
+                    if sample.timestamp >= cutoff
+                }
+            )
+            samples = [merged[tick] for tick in sorted(merged)]
             previous = self.models
             previous_electric = self.electric
-
-            def train():
-                return tuple(
-                    fit(samples, index, default, old)
-                    for index, (default, old) in enumerate(
-                        zip(self.priors, previous, strict=True)
-                    )
-                )
-
-            models = await self.hass.async_add_executor_job(train)
-            electric = await self.hass.async_add_executor_job(
-                self._fit_electricity, samples, previous_electric
+            (
+                models,
+                electric,
+                self.training_reports,
+            ) = await self.hass.async_add_executor_job(
+                self._evaluate_training,
+                samples,
+                now.timestamp(),
+                start.timestamp(),
+                force or not self._training_started,
             )
             if self._closing:
                 return
             self.history = samples
+            self._history_end = now
+            self._training_started = True
             self.models = models
             self.electric = electric
             if models != previous:
@@ -664,29 +873,39 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 )
             if electric != previous_electric:
                 self.payload["electric_signature"] = self._electric_signature()
-                if electric is None:
-                    self.payload.pop("electric_model", None)
-                else:
+                if electric is not None:
                     self.payload["electric_model"] = asdict(electric)
-            if models != previous or electric != previous_electric:
-                await self.store.async_save(deepcopy(self.payload))
-            self._next_training = (
-                now.timestamp()
-                + (
-                    12
-                    if not self.source.meters
-                    and all(m.confidence >= MIN_CONFIDENCE for m in models)
-                    else 4
+                    self.payload["aux_scope"] = list(self.source.auxiliary_meter or ())
+            self.payload["training"] = self.training_reports
+            await self.store.async_save(deepcopy(self.payload))
+            if self.archive_ready:
+                await self.hass.async_add_executor_job(
+                    self.archive.save_training,
+                    now,
+                    {
+                        "models": self.training_reports,
+                        "parameters": self.training_payload()["parameters"],
+                    },
                 )
-                * 3600
-            )
             if models != previous or electric != previous_electric:
                 self._async_queue()
         except Exception:
-            self._next_training = now.timestamp() + 3600
+            self.training_reports = {
+                key: {
+                    **self.training_reports.get(key, {}),
+                    "status": "training_error",
+                    "last_checked": now.timestamp(),
+                }
+                for key in (*(zone.entity_id for zone in self.zones), "electricity")
+            }
             _LOGGER.warning(
-                "Could not train thermal models from Recorder", exc_info=True
+                "Could not train thermal or electrical models from Recorder",
+                exc_info=True,
             )
+        finally:
+            self._training_in_progress = False
+            if not self._closing:
+                self.async_update_listeners()
 
     async def _fallback(
         self, now: datetime, reason: str, excluded: set[str], *, plan=None
@@ -731,14 +950,8 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         now = datetime.now(UTC)
         if self._closing:
             return Result("comfort")
-        if now.timestamp() >= self._next_training and (
-            self._training is None or self._training.done()
-        ):
-            self._training = self.config_entry.async_create_background_task(
-                self.hass,
-                self._async_train(now),
-                f"{DOMAIN} recorder training",
-            )
+        if now.timestamp() >= self._next_training:
+            self.async_train_now(force=False)
         try:
             await self._async_meter_inputs(now)
         except Exception:
@@ -784,6 +997,10 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             price_state = self.hass.states.get(price_id)
             slots = await self.source.async_slots(now)
             model_snapshot = self.models
+            enabled = ready_zones(
+                tuple(model.confidence for model in model_snapshot),
+                self.plant.source_zone,
+            )
             if (sample := self.source.live_sample(now)) is not None:
                 self._live_samples.setdefault(sample.timestamp, sample)
                 self._live_samples.pop(sample.timestamp - 96 * SLOT_SECONDS, None)
@@ -816,6 +1033,10 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     self.settings,
                     electric,
                     warming,
+                    enabled=(True,) * len(zones)
+                    if self.settings["simulation"]
+                    else enabled,
+                    priority_used=self.control.priority_used(zones),
                 )
             )
             if self.zones is not zones:
@@ -852,7 +1073,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 )
             if now.timestamp() < self._retry_after:
                 return await self._fallback(now, "actuation_error", overrides)
-            if any(model.confidence < MIN_CONFIDENCE for model in model_snapshot):
+            if not any(enabled):
                 return await self._fallback(now, "learning", overrides, plan=plan)
             first = plan.steps[0]
             current = datetime.now(UTC)
@@ -871,12 +1092,42 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             refreshed = self.source.thermostats()
             if any(t.current is None or not t.writable for t in refreshed):
                 return await self._fallback(current, "missing_thermostat", overrides)
+            extreme = first.slot.price >= self.settings["extreme_price"]
+            stable_extreme = (
+                extreme
+                and len(plan.steps) > 1
+                and plan.steps[1].slot.price >= self.settings["extreme_price"]
+            )
+            priority = (
+                frozenset(
+                    zone.entity_id
+                    for zone, thermostat, target, requested in zip(
+                        zones, refreshed, first.targets, first.priority, strict=True
+                    )
+                    if requested
+                    and self.settings["priority_overrides"]
+                    and self.control.matches(
+                        target,
+                        priority_target(
+                            zone,
+                            thermostat,
+                            thermostat.current,
+                            thermostat.target,
+                            extreme=extreme,
+                            stable_extreme=stable_extreme,
+                        ),
+                    )
+                )
+                if first.priority
+                else frozenset()
+            )
             failed, stale = await self.control.async_apply(
                 zones,
                 live,
                 first.targets,
                 current,
                 self.source.thermostats,
+                priority_zones=priority,
                 blocked=lambda: (
                     self._closing
                     or self.zones is not zones
@@ -895,7 +1146,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 first, first.targets, first.electricity_kwh
             )
             return (
-                Result(first.reason, plan)
+                Result(first.reason if all(enabled) else "partial_learning", plan)
                 if self.zones is zones
                 else Result("replanning")
             )
@@ -912,6 +1163,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
     async def async_stop(self) -> None:
         """Stop background work and release optimizer-owned setpoints."""
         self._closing = True
+        self.source.async_unwatch_weather()
         self._async_schedule_ack()
         for unsubscribe in self._subscriptions:
             unsubscribe()

@@ -621,3 +621,183 @@ async def test_dashboard_saves_comfort_without_reloading_or_resetting_the_hold(
     assert entry.runtime_data.zones[0].comfort == 21.5
     assert entry.runtime_data.control.unlock(entry.runtime_data.zones) == before
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_training_uses_startup_history_and_incremental_window(hass, monkeypatch):
+    from custom_components.smart_heat_optimizer.model import Sample
+
+    def rows(now, start=None):
+        cutoff = int(now.timestamp()) // 900 * 900
+        return [
+            Sample(cutoff - 900 * offset, (21, 20), 5, (0, 0), (False, False))
+            for offset in range(5, 0, -1)
+        ]
+
+    history = AsyncMock(side_effect=rows)
+    monkeypatch.setattr(DataSource, "async_history", history)
+    entry = create_entry(settings(), state=config_entries.ConfigEntryState.NOT_LOADED)
+    await hass.config_entries.async_add(entry)
+    coordinator = entry.runtime_data
+    await coordinator._training
+    assert len(history.await_args.args) == 1
+    assert coordinator.training_payload()["history_days"] == 30
+    assert coordinator.training_reports["climate.living"]["rejected"] > 2000
+    assert (
+        coordinator.training_reports["climate.living"]["status"]
+        == "insufficient_history"
+    )
+
+    first_end = coordinator._history_end
+    next_hour = first_end + timedelta(hours=1)
+    await coordinator._async_train(next_hour)
+    assert history.await_args.args == (next_hour, first_end - timedelta(hours=1))
+    assert coordinator.training_reports["climate.living"]["status"] == "awaiting_data"
+
+    await hass.services.async_call(DOMAIN, "train", {}, blocking=True)
+    await coordinator._training
+    assert history.await_count == 3
+    assert (
+        coordinator.training_reports["climate.living"]["status"]
+        == "insufficient_history"
+    )
+    assert (
+        coordinator.training_payload()["next_training"] > datetime.now(UTC).timestamp()
+    )
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_v125_models_are_migrated_without_losing_thermal_training(hass):
+    from dataclasses import asdict
+
+    from custom_components.smart_heat_optimizer.electricity import ElectricityModel
+
+    entry = create_entry({**settings(), "power_entity": "sensor.outdoor_power"})
+    coordinator = HeatCoordinator(hass, entry)
+    signature = coordinator._model_signature()
+    old_signature = [*signature[:4], "sensor.outdoor_power", *signature[4:]]
+    models = tuple(replace(p, confidence=0.8, samples=150) for p in coordinator.priors)
+    electric = ElectricityModel((0, 1, 0, 0, 0, 0), 150, 0.1)
+    await coordinator.store.async_save(
+        {
+            "signature": old_signature,
+            "models": [asdict(model) for model in models],
+            "electric_signature": [old_signature, [["sensor.outdoor_power", None]]],
+            "electric_model": asdict(electric),
+        }
+    )
+    await coordinator._async_setup()
+    assert coordinator.models == models
+    assert coordinator.electric == electric
+    await coordinator.async_stop()
+
+    changed = HeatCoordinator(hass, entry)
+    changed.source.meters = (("sensor.total_power", None),)
+    await changed._async_setup()
+    assert changed.models == models
+    assert changed.electric is None
+    await changed.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("only_source", "reason", "expected"),
+    [
+        (None, "partial_learning", [("living", 16)]),
+        ("climate.bath", "learning", []),
+    ],
+)
+async def test_partial_learning_respects_the_only_source_thermostat(
+    hass, monkeypatch, only_source, reason, expected
+):
+    monkeypatch.setattr(DataSource, "async_history", AsyncMock(return_value=[]))
+    calls = setup_entities(hass)
+    entry = create_entry({**settings(simulation=False), "source_entity": only_source})
+    coordinator = HeatCoordinator(hass, entry)
+    coordinator.models = (
+        replace(coordinator.priors[0], confidence=0.8),
+        coordinator.priors[1],
+    )
+    await coordinator.async_config_entry_first_refresh()
+    assert coordinator.data.reason == reason
+    assert calls == expected
+    await coordinator.async_stop()
+
+
+async def test_provider_forecast_callback_updates_without_weather_state_change(hass):
+    from homeassistant.components.weather.const import (
+        DATA_COMPONENT,
+        WeatherEntityFeature,
+    )
+
+    setup_entities(hass)
+    source = HeatCoordinator(hass, create_entry(settings())).source
+    provider = Mock(supported_features=WeatherEntityFeature.FORECAST_HOURLY)
+    unsubscribe = Mock()
+    provider.async_subscribe_forecast.return_value = unsubscribe
+    hass.data[DATA_COMPONENT] = SimpleNamespace(get_entity=Mock(return_value=provider))
+    on_change = Mock()
+    source.async_watch_weather(on_change)
+    period, deliver = provider.async_subscribe_forecast.call_args.args
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    assert period == "hourly"
+    deliver([{"datetime": now.isoformat(), "temperature": 6}])
+    deliver([{"datetime": now.isoformat(), "temperature": 6}])
+    on_change.assert_called_once()
+    assert source.weather_cache == ((now, 6),)
+    source.async_unwatch_weather()
+    unsubscribe.assert_called_once()
+
+
+async def test_history_api_reads_models_and_overlays_measurements_on_immutable_run(
+    hass, monkeypatch
+):
+    from custom_components.smart_heat_optimizer.archive import time_ms
+    from custom_components.smart_heat_optimizer.dashboard import dashboard
+
+    monkeypatch.setattr(DataSource, "async_history", AsyncMock(return_value=[]))
+    entry = create_entry(settings(), state=config_entries.ConfigEntryState.NOT_LOADED)
+    await hass.config_entries.async_add(entry)
+    coordinator = entry.runtime_data
+    await coordinator._training
+    setup_entities(hass)
+    await coordinator.async_refresh()
+    assert coordinator.data.plan
+    hs_api = dashboard.__wrapped__
+    connection = Mock(user=SimpleNamespace(is_admin=True))
+    await hs_api(hass, connection, {"id": 1, "mode": "planning"})
+    payload = connection.send_result.call_args.args[1]
+    assert payload["anchor"] and payload["forecast_steps"] > 0
+    assert payload["summary"]["estimated_savings"] is None
+    assert payload["summary"]["simulated_savings"] is not None
+    assert payload["summary"]["cop"] is None
+    assert payload["training"]["models"]["climate.living"]["rejected"] > 0
+
+    day, tick, _ = coordinator.history_bounds(datetime.now(UTC), 1)[0]
+    start = datetime.fromtimestamp(tick, UTC)
+    archived = coordinator.plan_payload(coordinator.data.plan)
+    first = {
+        **archived["steps"][0],
+        "start_ms": time_ms(start),
+        "end_ms": time_ms(start + timedelta(minutes=15)),
+        "energy": 0.1,
+    }
+    await hass.async_add_executor_job(
+        coordinator.archive.append,
+        start,
+        day,
+        "rolling",
+        {**archived, "steps": [first]},
+    )
+    await hass.async_add_executor_job(
+        coordinator.archive.save_actuals,
+        {tick: {"energy": 0.2, "rooms": {"climate.living": 20.0}}},
+    )
+    await hs_api(hass, connection, {"id": 2, "mode": "runs", "day": day})
+    run = connection.send_result.call_args.args[1][0]
+    await hs_api(hass, connection, {"id": 3, "mode": "run", "id_of_run": run["id"]})
+    payload = connection.send_result.call_args.args[1]
+    assert payload["steps"][0]["energy"] == 0.1
+    assert payload["observations"][tick]["energy"] == 0.2
+    await hs_api(hass, connection, {"id": 4, "mode": "comparison", "days": 1})
+    payload = connection.send_result.call_args.args[1]
+    assert payload["quality_series"][0]["energy"]["percent"] == -50
+    assert await hass.config_entries.async_unload(entry.entry_id)

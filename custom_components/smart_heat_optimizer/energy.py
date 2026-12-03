@@ -15,16 +15,31 @@ METER_FIELDS = (
     "power_entity_2",
     "energy_entity_2",
     "thermal_entity",
+    "aux_power_entity",
+    "aux_energy_entity",
 )
 
 
 def meter_pairs(settings: Mapping) -> tuple[tuple[str | None, str | None], ...]:
     """Pair each circuit's gauges so power and counter are alternatives."""
-    pairs = (
+    suffixes = ("",) if settings.get("shared_meter") else ("", "_2")
+    circuits = (
         (settings.get("power_entity" + suffix), settings.get("energy_entity" + suffix))
-        for suffix in ("", "_2")
+        for suffix in suffixes
     )
-    return tuple((power, counter) for power, counter in pairs if power or counter)
+    primary = tuple(pair for pair in circuits if any(pair))
+    aux = auxiliary_meter(settings)
+    return (
+        (*primary, aux)
+        if primary and aux and not settings.get("aux_in_total")
+        else primary
+    )
+
+
+def auxiliary_meter(settings: Mapping) -> tuple[str | None, str | None] | None:
+    """Identify a separate backup-heat circuit for telemetry."""
+    pair = (settings.get("aux_power_entity"), settings.get("aux_energy_entity"))
+    return pair if any(pair) else None
 
 
 def energy_kwh(value: object, unit: str) -> float | None:
@@ -108,7 +123,12 @@ def aggregate_meters(
 ) -> dict[int, float]:
     """Sum complete circuit coverage and use the counter preferentially per circuit."""
     circuits = []
+    used = set()
     for power, counter in pairs:
+        ids = {entity_id for entity_id in (power, counter) if entity_id}
+        if not ids or ids & used:
+            return {}
+        used.update(ids)
         from_power = _meter_slots(
             readings.get(power, ()), first, end, limit, counter=False
         )
@@ -128,6 +148,7 @@ class MeterHistory:
     thermal: dict[int, float]
     targets: dict[int, tuple[float, ...]]
     rooms: dict[int, dict[str, float]] = field(default_factory=dict)
+    auxiliary: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +162,7 @@ class Usage:
     cop_slots: int = 0
     deviation: float | None = None
     compared_slots: int = 0
+    auxiliary_kwh: float | None = None
 
 
 def summarize(
@@ -182,6 +204,9 @@ def summarize(
             )
         ):
             differences.append(abs(estimate - measured))
+    auxiliary = [
+        value for tick, value in history.auxiliary.items() if midnight <= tick < end
+    ]
     return Usage(
         round(sum(today.values()), 4) if today else None,
         round(sum(priced), 4) if priced else None,
@@ -192,4 +217,5 @@ def summarize(
         len(cop_ticks),
         round(sum(differences) / len(differences), 4) if differences else None,
         len(differences),
+        round(sum(auxiliary), 4) if auxiliary else None,
     )

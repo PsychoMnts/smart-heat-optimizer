@@ -33,16 +33,23 @@ class ElectricityModel:
     coefficients: tuple[float, ...]
     samples: int
     rmse_kw: float
+    aux_ratio: float | None = None
 
     @classmethod
     def load(cls, data: dict) -> "ElectricityModel":
-        model = cls(tuple(data["coefficients"]), data["samples"], data["rmse_kw"])
+        model = cls(
+            tuple(data["coefficients"]),
+            data["samples"],
+            data["rmse_kw"],
+            data.get("aux_ratio"),
+        )
         if (
             len(model.coefficients) != 6
             or not all(isfinite(x) and abs(x) <= 100 for x in model.coefficients)
             or model.samples < 48
             or not isfinite(model.rmse_kw)
             or model.rmse_kw < 0
+            or (model.aux_ratio is not None and not 0 <= model.aux_ratio <= 3)
         ):
             raise ValueError("Invalid electricity model")
         return model
@@ -112,12 +119,39 @@ def fit_electricity(
 
     candidate = ElectricityModel(tuple(weights), len(rows), 0.0)
     baseline = ElectricityModel(prior, len(rows), 0.0)
-    if previous is not None and error(previous) <= error(candidate):
-        candidate = previous
     rmse = error(candidate)
-    if rmse >= error(baseline) * 0.99:
-        return None
-    return ElectricityModel(candidate.coefficients, len(rows), rmse)
+    if (previous is not None and error(previous) <= rmse) or rmse >= error(
+        baseline
+    ) * 0.99:
+        return previous
+    return ElectricityModel(
+        candidate.coefficients,
+        len(rows),
+        rmse,
+        previous.aux_ratio if previous else None,
+    )
+
+
+def fit_auxiliary_ratio(
+    rows: list[tuple[float, float]], previous: float | None
+) -> float | None:
+    """Calibrate auxiliary power using disjoint fitting and validation intervals."""
+    if len(rows) < 12:
+        return previous
+    split = len(rows) * 3 // 4
+    training, test = rows[:split], rows[split:]
+    scale = sum(expected**2 for expected, _ in training)
+    if scale < 0.1:
+        return previous
+    candidate = clamp(
+        sum(expected * actual for expected, actual in training) / scale, 0, 3
+    )
+
+    def error(ratio: float) -> float:
+        return sum((expected * ratio - actual) ** 2 for expected, actual in test)
+
+    default = 1.0 if previous is None else previous
+    return candidate if error(candidate) + 1e-6 < error(default) else previous
 
 
 def heating_rate(previous: Sample, current: Sample) -> float:

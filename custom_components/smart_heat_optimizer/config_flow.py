@@ -13,7 +13,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import DEFAULTS, DOMAIN, MAX_ZONES, ZONE_DEFAULTS
-from .energy import METER_FIELDS
+from .energy import METER_FIELDS, auxiliary_meter, meter_pairs
 
 
 def entity(domain: str, **kwargs: Any) -> selector.EntitySelector:
@@ -39,6 +39,7 @@ GLOBAL_NUMBERS = {
     "min_change_minutes": (15, 180, 5),
     "override_minutes": (15, 1440, 5),
     "retention_days": (30, 365, 1),
+    "training_days": (7, 90, 1),
     "thermal_kw": (0.25, 50),
     "cop_at_7": (1.2, 7),
     "cop_slope": (0, 0.3),
@@ -57,7 +58,15 @@ GLOBAL_SCHEMA = vol.Schema(
         **{vol.Optional(key): entity("sensor") for key in METER_FIELDS},
         vol.Optional("solar_entity"): entity("sensor"),
         vol.Optional("override_entity"): entity("input_boolean"),
-        vol.Required("simulation", default=True): selector.BooleanSelector(),
+        **{
+            vol.Required(key, default=DEFAULTS[key]): selector.BooleanSelector()
+            for key in (
+                "simulation",
+                "shared_meter",
+                "aux_in_total",
+                "priority_overrides",
+            )
+        },
         **{
             vol.Required(key, default=DEFAULTS[key]): numeric(*bounds)
             for key, bounds in GLOBAL_NUMBERS.items()
@@ -87,6 +96,8 @@ METER_UNITS = {
     "power_entity_2": {"W", "kW", "MW"},
     "energy_entity_2": {"Wh", "kWh"},
     "thermal_entity": {"W", "kW", "MW", "Wh", "kWh"},
+    "aux_power_entity": {"W", "kW", "MW"},
+    "aux_energy_entity": {"Wh", "kWh"},
 }
 
 
@@ -125,6 +136,12 @@ class SetupSteps:
                     elif unit and unit not in METER_UNITS[field]:
                         errors[field] = "invalid_meter_unit"
                     selected_meters.add(entity_id)
+            if user_input.get("shared_meter") and any(
+                user_input.get(key) for key in ("power_entity_2", "energy_entity_2")
+            ):
+                errors["shared_meter"] = "shared_meter_overlap"
+            if auxiliary_meter(user_input) and not meter_pairs(user_input):
+                errors["base"] = "auxiliary_requires_meter"
             if not errors:
                 self._zone_ids = ids
                 self._settings = {

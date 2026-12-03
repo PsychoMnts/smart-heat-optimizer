@@ -63,3 +63,13 @@ def needs_refit(scores: dict) -> bool:
         and energy["percent"] is not None
         and abs(energy["percent"]) > 15
     )
+
+
+def validation_days(rows: list[dict]) -> list[dict]:
+    """Summarize immutable reference errors per calendar day for graphs."""
+    days = defaultdict(list)
+    for row in rows:
+        days[row["day"]].append(row)
+    return [
+        {"start_ms": batch[0]["start_ms"], **validate(batch)} for batch in days.values()
+    ]

@@ -115,3 +115,40 @@ def test_fit_reduces_held_out_error_and_can_recalibrate():
     updated = fit_electricity([(x, y + 0.5) for x, y in rows], model, 10)
     assert updated.predict(rows[0][0], 10) > model.predict(rows[0][0], 10) + 0.3
     assert fit_electricity(rows[:20], model, 10) == model
+
+
+def test_shared_meter_only_adds_auxiliary_energy_when_outside_total():
+    settings = {
+        "shared_meter": True,
+        "power_entity": "shared_w",
+        "energy_entity": "shared_wh",
+        "aux_power_entity": "backup_kw",
+    }
+    readings = {
+        "shared_w": [Reading(0, 1000, "W")],
+        "shared_wh": [Reading(0, 900, "Wh"), Reading(900, 1.4, "kWh")],
+        "backup_kw": [Reading(0, 1.2, "kW")],
+    }
+    total = aggregate_meters(meter_pairs(settings), readings, 0, 900, 10)
+    included = {**settings, "aux_in_total": True}
+    assert total == pytest.approx({0: 0.8})
+    assert aggregate_meters(
+        meter_pairs(included), readings, 0, 900, 10
+    ) == pytest.approx({0: 0.5})
+    duplicate = {**settings, "aux_power_entity": "shared_w"}
+    assert aggregate_meters(meter_pairs(duplicate), readings, 0, 900, 10) == {}
+
+
+def test_degraded_fit_keeps_the_accepted_electric_model():
+    old = ElectricityModel((0, 1, 0, 0, 0, 0), 120, 0.07, 0.9)
+    rows = [((1, 1, 0, 0, 0, 0), 0.3 if i % 2 else 1.7) for i in range(120)]
+    assert fit_electricity(rows, old, 8) == old
+
+
+def test_auxiliary_calibration_retains_previous_fit_on_worse_validation():
+    from custom_components.smart_heat_optimizer.electricity import fit_auxiliary_ratio
+
+    stable = [(2, 1)] * 12
+    assert fit_auxiliary_ratio(stable, None) == 0.5
+    recent_shift = [(2, 2)] * 9 + [(2, 1)] * 3
+    assert fit_auxiliary_ratio(recent_shift, 0.5) == 0.5

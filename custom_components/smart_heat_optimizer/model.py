@@ -104,6 +104,8 @@ class Sample:
     observed: tuple[bool, ...]
     targets: tuple[float, ...] | None = None
     electricity_kw: float | None = None
+    auxiliary_kw: float | None = None
+    available: tuple[bool, ...] = ()
 
 
 def observe(
@@ -117,6 +119,10 @@ def observe(
     state = ThermalState(current, current)
     previous = None
     for sample in samples:
+        if sample.available and not sample.available[zone]:
+            state = ThermalState(current, current)
+            previous = None
+            continue
         air = sample.rooms[zone]
         if previous is None or sample.timestamp - previous.timestamp != SLOT_SECONDS:
             state = ThermalState(air, air)
@@ -201,16 +207,11 @@ def _error(p: Parameters, windows: list[list[Sample]], zone: int) -> float:
     return sqrt(squared / count)
 
 
-def fit(
-    samples: list[Sample],
-    zone: int,
-    default: Parameters,
-    existing: Parameters,
-) -> Parameters:
-    """Fit positive physical coefficients and retain models on holdout performance."""
+def thermal_evidence(samples: list[Sample], zone: int):
+    """Describe whether independent training and validation windows are usable."""
     windows = _windows(samples, zone)
     if len(windows) < 16:
-        return existing
+        return [], [], "insufficient_history"
     split = len(windows) * 3 // 4
     training, validation = windows[: split - 1], windows[split:]
     records = [sample for window in training for sample in window[4:]]
@@ -223,7 +224,7 @@ def fit(
         min(active, len(records) - active) < 25
         or max(temperatures) - min(temperatures) < 0.4
     ):
-        return existing
+        return [], [], "insufficient_variation"
     if (
         min(
             sum(value > 0.05 for value in validation_heat),
@@ -231,9 +232,25 @@ def fit(
         )
         < 8
     ):
+        return [], [], "insufficient_variation"
+    return training, validation, None
+
+
+def fit(
+    samples: list[Sample],
+    zone: int,
+    default: Parameters,
+    existing: Parameters,
+) -> Parameters:
+    """Fit positive physical coefficients and retain models on holdout performance."""
+    training, validation, reason = thermal_evidence(samples, zone)
+    if reason:
         return existing
+    records = [sample for window in training for sample in window[4:]]
     peers = []
     for peer in range(len(default.coupling)):
+        if any(sample.available and not sample.available[peer] for sample in records):
+            continue
         differences = [sample.rooms[peer] - sample.rooms[zone] for sample in records]
         if peer != zone and max(differences) - min(differences) >= 0.65:
             peers.append(peer)
@@ -278,9 +295,9 @@ def fit(
             best = uncoupled
             validation_error = _error(best, validation, zone)
     existing_error = _error(existing, validation, zone)
-    if existing_error < validation_error:
-        best, validation_error = existing, existing_error
-    confidence = min(1.0, len(windows) / 32) * clamp(
+    if existing_error <= validation_error and existing.confidence > 0:
+        return existing
+    confidence = min(1.0, (len(training) + len(validation) + 1) / 32) * clamp(
         1 - validation_error / 1.5, 0.0, 1.0
     )
     return replace(

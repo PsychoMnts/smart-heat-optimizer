@@ -34,6 +34,9 @@ def solve(
     plant=PLANT,
     electric=None,
     minimum=30,
+    priority=False,
+    priority_used=(),
+    enabled=(),
 ):
     slots = tuple(
         Slot(START + timedelta(minutes=15 * idx), 0.25, cost, outside, pv)
@@ -52,8 +55,10 @@ def solve(
         tuple(ThermalState(value, value) for value in air),
         plant,
         unlock,
-        {**DEFAULTS, "min_change_minutes": minimum},
+        {**DEFAULTS, "min_change_minutes": minimum, "priority_overrides": priority},
         electric,
+        enabled=enabled,
+        priority_used=priority_used,
     )
 
 
@@ -73,7 +78,8 @@ def test_extreme_price_leaves_heating_to_thermostat_at_minimum():
 
 
 def test_cheap_preheat_and_expensive_setback():
-    plan = solve([-0.10] * 8 + [0.55] * 12 + [0.20] * 4)
+    plan = solve([-0.10] * 8 + [0.55] * 12 + [0.20] * 4, air=(20.7, 19.7))
+    assert plan.preheat_savings > 0
     assert any(step.reason == "preheat" for step in plan.steps[:8])
     assert any(step.reason == "setback" for step in plan.steps[8:20])
     assert plan.cost < plan.baseline_cost
@@ -114,9 +120,7 @@ def test_optimizer_uses_learned_electricity_in_cost_and_preheat_choice():
     assert pause.targets == (16.0, 16.0)
     assert pause.electricity_kwh == pytest.approx(0.05)
     assert pause.cost == pytest.approx(0.0375)
-    expensive = solve(
-        [0.20] * 12 + [0.32] * 12 + [0.20] * 4, electric=learned, minimum=180
-    )
+    expensive = solve([0.05] * 12 + [0.52] * 12 + [0.20] * 4, electric=learned)
     assert expensive.preheat_savings < 0
     assert all(step.reason != "preheat" for step in expensive.steps)
 
@@ -157,3 +161,29 @@ def test_three_hour_hold_survives_tariff_fluctuations_and_predicted_cold():
             (second - first).total_seconds() >= 10800
             for first, second in itertools.pairwise(changes)
         )
+
+
+def test_profitable_preheat_can_start_six_hours_before_peak():
+    plan = solve([0.04] * 24 + [0.84] * 12 + [0.20] * 4, minimum=360)
+    assert plan.preheat_savings > 0
+    assert plan.steps[0].reason == "preheat"
+    assert plan.steps[24].reason == "extreme_pause"
+
+
+def test_priority_price_needs_sustained_peak_and_unused_hold():
+    locked = (START.timestamp() + 10_800,) * 2
+    brief = solve([0.84, 0.20], unlock=locked, priority=True, minimum=180)
+    assert brief.steps[0].targets == (21, 20)
+    sustained = solve([0.84] * 8, unlock=locked, priority=True, minimum=180)
+    assert sustained.steps[0].targets == (16, 16)
+    assert sustained.steps[0].priority == (True, True)
+    already_used = solve(
+        [0.84] * 8, unlock=locked, priority=True, priority_used=(True, False)
+    )
+    assert already_used.steps[0].targets[0] == 21
+    assert not already_used.steps[0].priority[0]
+
+
+def test_untrained_zone_stays_at_comfort_while_trained_zone_optimizes():
+    plan = solve([0.84] * 8, enabled=(True, False))
+    assert all(step.targets == (16, 20) for step in plan.steps)

@@ -26,6 +26,7 @@ class Slot:
     price: float
     outside: float
     solar_kw: float
+    confidence: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,7 @@ class PlanStep:
     auxiliary_kwh: float
     cost: float
     reason: str
+    priority: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +61,7 @@ class Node:
     decision: PlanStep | None = None
     parent: "Node | None" = None
     warming: float = 0.0
+    priority_used: tuple[bool, ...] = ()
 
 
 def thermostat_signal(air: float, target: float) -> float:
@@ -135,22 +138,41 @@ def _transition(
             max(0.0, zone.lower - air) ** 2 + max(0.0, air - zone.upper) ** 2
         )
 
+    # A distant/extended forecast makes a deep setback less attractive.
+    uncertainty = 1 - slot.confidence
+    discomfort += uncertainty * sum(
+        0.30 * abs(zone.comfort - state.air) + 0.18 * max(0.0, zone.comfort - target)
+        for zone, state, target in zip(zones, states, targets, strict=True)
+    )
+    ratio = electric.aux_ratio if electric and electric.aux_ratio is not None else 1.0
+    estimated_auxiliary = min(power, auxiliary * ratio) * slot.hours
+    priority = tuple(
+        change and timestamp < until
+        for change, until in zip(changed, node.unlock, strict=True)
+    )
+    priority_used = tuple(
+        used if not change else bypass
+        for used, change, bypass in zip(
+            node.priority_used, changed, priority, strict=True
+        )
+    )
     objective = (
         node.objective
         + cost
         + discomfort * slot.hours
         + 0.035 * (on and not node.on)
         + 0.012 * sum(changed)
-        + 0.22 * auxiliary * slot.hours
+        + 0.22 * estimated_auxiliary
     )
     decision = PlanStep(
         slot,
         targets,
         tuple(state.air for state in states),
         electricity,
-        auxiliary * slot.hours,
+        estimated_auxiliary,
         cost,
         reason,
+        priority,
     )
     return Node(
         states,
@@ -162,7 +184,29 @@ def _transition(
         decision,
         node,
         (sum(state.air for state in states) - sum(rooms)) / len(rooms) / slot.hours,
+        priority_used,
     )
+
+
+def priority_target(
+    zone: Zone,
+    thermostat: Thermostat,
+    room: float,
+    current: float,
+    *,
+    extreme: bool,
+    stable_extreme: bool,
+) -> float | None:
+    """One bounded priority action; normal thermostat control protects the room."""
+    floor = thermostat.target_for(zone.safety, 1)
+    if current < floor - 0.05:
+        return floor
+    if extreme:
+        return floor if stable_extreme and current > floor + 0.05 else None
+    comfort = thermostat.target_for(zone.comfort)
+    if room < zone.lower - 0.3 and current < comfort - 0.05:
+        return comfort
+    return None
 
 
 def _actions(
@@ -176,14 +220,39 @@ def _actions(
     extreme: float,
     can_preheat: bool,
     can_hold_preheat: bool,
+    enabled: tuple[bool, ...],
+    priority: bool,
+    stable_extreme: bool,
 ) -> tuple[tuple[float, ...], ...]:
     timestamp = slot.start.timestamp()
     choices = []
-    for zone, thermostat, target, unlock, comfort in zip(
-        zones, thermostats, node.targets, node.unlock, normal, strict=True
+    for zone, thermostat, state, target, unlock, comfort, tuned, used in zip(
+        zones,
+        thermostats,
+        node.states,
+        node.targets,
+        node.unlock,
+        normal,
+        enabled,
+        node.priority_used,
+        strict=True,
     ):
         if timestamp < unlock:
-            choices.append((target,))
+            alternate = (
+                priority_target(
+                    zone,
+                    thermostat,
+                    state.air,
+                    target,
+                    extreme=slot.price >= extreme,
+                    stable_extreme=stable_extreme,
+                )
+                if tuned and priority and not used
+                else None
+            )
+            choices.append((target if alternate is None else alternate,))
+        elif not tuned:
+            choices.append((comfort,))
         elif slot.price >= extreme:
             choices.append((thermostat.target_for(zone.safety, 1),))
         else:
@@ -271,6 +340,8 @@ def optimize(
     warming: float = 0.0,
     *,
     allow_preheat: bool = True,
+    enabled: tuple[bool, ...] = (),
+    priority_used: tuple[bool, ...] = (),
 ) -> Plan:
     """Search joint target sequences, and simulate identical conditions at fixed comfort."""
     if not slots:
@@ -280,8 +351,14 @@ def optimize(
         t.target if t.target is not None else target
         for t, target in zip(thermostats, normal, strict=True)
     )
+    enabled = enabled or (True,) * len(zones)
     root = Node(
-        initial, starting, unlock, any(t.heating for t in thermostats), warming=warming
+        initial,
+        starting,
+        unlock,
+        any(t.heating for t in thermostats),
+        warming=warming,
+        priority_used=priority_used or (False,) * len(zones),
     )
     baseline = root
     beam = [root]
@@ -289,29 +366,33 @@ def optimize(
     cheap, high, extreme = (
         settings[key] for key in ("cheap_price", "high_price", "extreme_price")
     )
+    next_peaks = [None] * len(slots)
+    peak = None
+    for index in range(len(slots) - 1, -1, -1):
+        next_peaks[index] = peak
+        if slots[index].price >= high:
+            peak = slots[index]
     for index, slot in enumerate(slots):
         baseline = _transition(
             baseline, normal, slot, zones, models, plant, 0, "comfort", electric
         )
         candidates = {}
-        upcoming = slots[index + 1 : index + 17]
-        next_prices = [future.price for future in upcoming]
-        peak = next((future for future in upcoming if future.price >= high), None)
+        peak = next_peaks[index]
+        hours_to_peak = (peak.start - slot.start).total_seconds() / 3600 if peak else 0
         can_hold_preheat = allow_preheat and slot.price < high and peak is not None
         # A new boost must be able to end before the first expensive slot.
-        can_preheat = (
-            can_hold_preheat
-            and peak is not None
-            and slot.start.timestamp() + minimum_seconds <= peak.start.timestamp()
+        can_preheat = can_hold_preheat and minimum_seconds <= hours_to_peak * 3600
+        # Stored heat loses value over time even though the search covers all tariffs.
+        near_prices = [future.price for future in slots[index + 1 : index + 5]]
+        near_value = median(near_prices) if near_prices else slot.price
+        peak_value = peak.price / (1 + hours_to_peak / 6) if peak else near_value
+        opportunity = clamp(max(near_value, peak_value), 0.0, 0.6)
+        energy_value = opportunity / plant.cop(slot.outside) * slot.confidence
+        stable_extreme = (
+            slot.price >= extreme
+            and index + 1 < len(slots)
+            and slots[index + 1].price >= extreme
         )
-        if next_prices:
-            # Give near-future heat savings a value so early preheating survives pruning.
-            opportunity = min(
-                0.6, max(0.0, (max(next_prices) + median(next_prices)) / 2)
-            )
-        else:
-            opportunity = min(0.35, max(0.08, slot.price))
-        energy_value = opportunity / plant.cop(slot.outside)
         for node in beam:
             choices = _actions(
                 node,
@@ -324,10 +405,21 @@ def optimize(
                 extreme,
                 can_preheat,
                 can_hold_preheat,
+                enabled,
+                settings.get("priority_overrides", False),
+                stable_extreme,
             )
             rooms = tuple(state.air for state in node.states)
             for targets in product(*choices):
-                if slot.price >= extreme and all(
+                if any(
+                    previous < thermostat.target_for(zone.safety, 1) - 0.05
+                    and target > previous + 0.05
+                    for zone, thermostat, previous, target in zip(
+                        zones, thermostats, node.targets, targets, strict=True
+                    )
+                ):
+                    reason = "safety"
+                elif slot.price >= extreme and all(
                     thermostat_signal(room, target) == 0
                     for room, target in zip(rooms, targets, strict=True)
                 ):
@@ -366,6 +458,7 @@ def optimize(
                         for s in trial.states
                     ),
                     trial.on,
+                    trial.priority_used,
                     round(trial.warming, 1) if electric is not None else 0,
                 )
                 incumbent = candidates.get(key)
@@ -401,9 +494,11 @@ def optimize(
             electric,
             warming,
             allow_preheat=False,
+            enabled=enabled,
+            priority_used=priority_used,
         )
         savings = alternative.cost - cost
-        if electric is not None and savings <= 0.0001:
+        if savings <= 0.0001:
             return Plan(
                 alternative.steps, alternative.cost, baseline.cost, autonomy, savings
             )

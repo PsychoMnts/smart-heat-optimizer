@@ -24,6 +24,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS forecast_pin
 CREATE TABLE IF NOT EXISTS observations (
     tick INTEGER PRIMARY KEY, payload BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_training (
+    timestamp INTEGER PRIMARY KEY, payload BLOB NOT NULL
+);
 """
 
 
@@ -76,6 +79,7 @@ class Archive:
         with self._connection() as db:
             db.execute("DELETE FROM forecasts WHERE created_ms < ?", (1000 * cutoff,))
             db.execute("DELETE FROM observations WHERE tick < ?", (cutoff,))
+            db.execute("DELETE FROM model_training WHERE timestamp < ?", (cutoff,))
         self._last_prune_day = seconds // 86400
 
     def append(self, now: datetime, day: str, kind: str, payload: dict) -> None:
@@ -123,16 +127,44 @@ class Archive:
                 for tick_ms, price in _decode(data)["tariffs"]
             }
 
-    def observed_setpoints(self, start: int, end: int) -> dict[int, dict]:
-        """Get stable, recorded setpoints for the elapsed part of today's chart."""
+    def observations(self, start: int, end: int) -> dict[int, dict]:
+        """Get archived measurements without requiring a Recorder query."""
         with self._connection() as db:
             return {
-                tick: _decode(data).get("targets", {})
+                tick: _decode(data)
                 for tick, data in db.execute(
                     "SELECT tick,payload FROM observations WHERE tick>=? AND tick<?",
                     (start, end),
                 )
             }
+
+    def observed_setpoints(self, start: int, end: int) -> dict[int, dict]:
+        """Get stable, recorded setpoints for the elapsed part of today's chart."""
+        return {
+            tick: data.get("targets", {})
+            for tick, data in self.observations(start, end).items()
+        }
+
+    def save_training(self, now: datetime, report: dict) -> None:
+        """Save compact model evolution independently from Recorder."""
+        with self._connection() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO model_training VALUES (?, ?)",
+                (int(now.timestamp()), _encode(report)),
+            )
+
+    def training_series(self, start: int, end: int) -> list[dict]:
+        """Get the most recent report of each UTC hour in the requested period."""
+        with self._connection() as db:
+            return [
+                {"timestamp_ms": timestamp * 1000, **_decode(payload)}
+                for timestamp, payload in db.execute(
+                    "SELECT timestamp,payload FROM model_training WHERE timestamp IN "
+                    "(SELECT MAX(timestamp) FROM model_training WHERE timestamp>=? AND timestamp<? "
+                    "GROUP BY timestamp / 3600) ORDER BY timestamp",
+                    (start, end),
+                )
+            ]
 
     def latest_actual(self) -> int | None:
         with self._connection() as db:
@@ -236,6 +268,8 @@ class Archive:
                             else {},
                             "actual_targets": measured.get("targets", {}),
                             "pred_energy": forecast["energy"] if full else None,
+                            "phase": forecast.get("reason") if forecast else None,
+                            "price": forecast.get("price") if forecast else None,
                             "actual_energy": measured.get("energy"),
                             "pred_cost": forecast["tariff_cost"] if full else None,
                             "actual_cost": measured.get("cost"),

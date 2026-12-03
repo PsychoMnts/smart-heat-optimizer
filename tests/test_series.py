@@ -93,3 +93,15 @@ def test_weather_fahrenheit_and_invalid_prices():
         [{"datetime": now.isoformat(), "temperature": "50"}], "°F"
     ) == ((now, 10.0),)
     assert not price_intervals({"today": [float("nan")] * 24}, now, AMSTERDAM, now)
+
+
+def test_full_tariff_horizon_when_hourly_weather_ends_early():
+    now = datetime(2026, 12, 2, 1, tzinfo=UTC)
+    end = now + timedelta(hours=47)
+    prices = (Interval(now, end, 0.20),)
+    weather = tuple((now + timedelta(hours=i), 10 - i) for i in range(8))
+    slots = make_slots(now, prices, weather, (), 0.65, extend_weather=True)
+    assert len(slots) == 188
+    assert slots[-1].start + timedelta(minutes=15) == end
+    assert slots[-1].outside == 3
+    assert slots[0].confidence > slots[20].confidence > slots[-1].confidence

@@ -30,7 +30,13 @@
           "power_entity_2": "Buitenunit 2: elektrisch vermogen (W of kW)",
           "energy_entity_2": "Buitenunit 2: cumulatief stroomverbruik (Wh of kWh)",
           "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)",
-          "retention_days": "Bewaartermijn voorspellingen (dagen)"
+          "retention_days": "Bewaartermijn voorspellingen (dagen)",
+          "shared_meter": "Eén gezamenlijke meter voor de buitenunits",
+          "aux_power_entity": "Bijverwarming: elektrisch vermogen (W of kW)",
+          "aux_energy_entity": "Bijverwarming: cumulatief stroomverbruik (Wh of kWh)",
+          "aux_in_total": "Bijverwarming zit in het hoofdtotaal",
+          "training_days": "Recorder-trainingsvenster (dagen)",
+          "priority_overrides": "Sta een tussentijdse wijziging toe bij voorrang"
         },
         "data_description": {
           "price_entity": "Selecteer een tariefsensor met prijsreeksen voor vandaag en morgen.",
@@ -42,7 +48,13 @@
           "energy_entity": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
           "power_entity_2": "Gebruik dit veld alleen voor een afzonderlijk elektrisch circuit.",
           "energy_entity_2": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
-          "thermal_entity": "Optioneel. Gebruik voor gemeten COP een warmtemeter die dezelfde installatie dekt als de stroommeters."
+          "thermal_entity": "Optioneel. Gebruik voor gemeten COP een warmtemeter die dezelfde installatie dekt als de stroommeters.",
+          "shared_meter": "Gebruik alleen de vermogens- en/of energievelden van buitenunit 1.",
+          "aux_power_entity": "Optioneel. Gebruik hetzelfde circuit als de energieteller voor bijverwarming.",
+          "aux_energy_entity": "Optioneel. De teller heeft voor dit circuit voorrang op vermogen.",
+          "aux_in_total": "Zet aan als de andere gekozen meters de elektrische bijverwarming al meetellen.",
+          "training_days": "Alleen de historie die Home Assistant Recorder nog heeft, kan worden gebruikt.",
+          "priority_overrides": "Maximaal één wijziging per vasthoudperiode bij een aanhoudend extreem tarief, een duidelijke comfortschending of een setpoint onder de ingestelde minimumgrens."
         }
       },
       "zone": {
@@ -71,7 +83,9 @@
       "price_order": "Stel het lage tarief onder het hoge tarief in en het hoge tarief onder het extreme tarief.",
       "temperature_order": "Stel het minimumsetpoint op of onder de onderste comfortgrens in en houd de comforttemperatuur binnen de grenzen.",
       "duplicate_meter": "Selecteer elke meter maar één keer.",
-      "invalid_meter_unit": "De sensoreenheid past niet bij dit meetveld."
+      "invalid_meter_unit": "De sensoreenheid past niet bij dit meetveld.",
+      "shared_meter_overlap": "Laat de velden voor buitenunit 2 leeg bij een gezamenlijke meter.",
+      "auxiliary_requires_meter": "Selecteer ook een meter voor de buitenunits."
     },
     "abort": {
       "already_configured": "Smart Heat Optimizer is al ingesteld."
@@ -108,7 +122,13 @@
           "power_entity_2": "Buitenunit 2: elektrisch vermogen (W of kW)",
           "energy_entity_2": "Buitenunit 2: cumulatief stroomverbruik (Wh of kWh)",
           "thermal_entity": "Totale afgegeven warmte (W, kW, Wh of kWh)",
-          "retention_days": "Bewaartermijn voorspellingen (dagen)"
+          "retention_days": "Bewaartermijn voorspellingen (dagen)",
+          "shared_meter": "Eén gezamenlijke meter voor de buitenunits",
+          "aux_power_entity": "Bijverwarming: elektrisch vermogen (W of kW)",
+          "aux_energy_entity": "Bijverwarming: cumulatief stroomverbruik (Wh of kWh)",
+          "aux_in_total": "Bijverwarming zit in het hoofdtotaal",
+          "training_days": "Recorder-trainingsvenster (dagen)",
+          "priority_overrides": "Sta een tussentijdse wijziging toe bij voorrang"
         },
         "data_description": {
           "price_entity": "Selecteer een tariefsensor met prijsreeksen voor vandaag en morgen.",
@@ -120,7 +140,13 @@
           "energy_entity": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
           "power_entity_2": "Gebruik dit veld alleen voor een afzonderlijk elektrisch circuit.",
           "energy_entity_2": "De teller heeft voorrang op de vermogenssensor van dezelfde unit.",
-          "thermal_entity": "Optioneel. Gebruik voor gemeten COP een warmtemeter die dezelfde installatie dekt als de stroommeters."
+          "thermal_entity": "Optioneel. Gebruik voor gemeten COP een warmtemeter die dezelfde installatie dekt als de stroommeters.",
+          "shared_meter": "Gebruik alleen de vermogens- en/of energievelden van buitenunit 1.",
+          "aux_power_entity": "Optioneel. Gebruik hetzelfde circuit als de energieteller voor bijverwarming.",
+          "aux_energy_entity": "Optioneel. De teller heeft voor dit circuit voorrang op vermogen.",
+          "aux_in_total": "Zet aan als de andere gekozen meters de elektrische bijverwarming al meetellen.",
+          "training_days": "Alleen de historie die Home Assistant Recorder nog heeft, kan worden gebruikt.",
+          "priority_overrides": "Maximaal één wijziging per vasthoudperiode bij een aanhoudend extreem tarief, een duidelijke comfortschending of een setpoint onder de ingestelde minimumgrens."
         }
       },
       "zone": {
@@ -149,7 +175,9 @@
       "price_order": "Stel het lage tarief onder het hoge tarief in en het hoge tarief onder het extreme tarief.",
       "temperature_order": "Stel het minimumsetpoint op of onder de onderste comfortgrens in en houd de comforttemperatuur binnen de grenzen.",
       "duplicate_meter": "Selecteer elke meter maar één keer.",
-      "invalid_meter_unit": "De sensoreenheid past niet bij dit meetveld."
+      "invalid_meter_unit": "De sensoreenheid past niet bij dit meetveld.",
+      "shared_meter_overlap": "Laat de velden voor buitenunit 2 leeg bij een gezamenlijke meter.",
+      "auxiliary_requires_meter": "Selecteer ook een meter voor de buitenunits."
     }
   },
   "selector": {
@@ -185,7 +213,8 @@
           "optimizer_error": "Optimalisatiefout",
           "actuation_error": "Thermostaatwijziging mislukt",
           "waiting_for_thermostat": "Wacht op bevestiging van thermostaat",
-          "replanning": "Herplannen met actuele gegevens"
+          "replanning": "Herplannen met actuele gegevens",
+          "partial_learning": "Een deel van de zones is nog aan het leren"
         }
       },
       "savings": {
@@ -223,6 +252,9 @@
       },
       "validation": {
         "name": "Temperatuurafwijking gisteren"
+      },
+      "auxiliary_energy_today": {
+        "name": "Gemeten bijverwarming vandaag"
       }
     }
   }

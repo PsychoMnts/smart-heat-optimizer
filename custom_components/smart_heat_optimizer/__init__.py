@@ -2,13 +2,15 @@
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.storage import Store
 
 from .archive import Archive
 from .const import DOMAIN
 from .coordinator import HeatCoordinator
-from .dashboard import async_setup_dashboard
+from .dashboard import async_setup_dashboard, loaded_entry
 
 type HeatConfigEntry = ConfigEntry[HeatCoordinator]
 
@@ -18,6 +20,15 @@ PLATFORMS = (Platform.SENSOR,)
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register the read API once for all config-entry reloads."""
     await async_setup_dashboard(hass)
+
+    async def train(call: ServiceCall) -> None:
+        entry = loaded_entry(hass)
+        if entry is None:
+            raise HomeAssistantError("Smart Heat Optimizer is niet geladen.")
+        if not entry.runtime_data.async_train_now():
+            raise HomeAssistantError("Er loopt al een training.")
+
+    async_register_admin_service(hass, DOMAIN, "train", train)
     return True
 
 

@@ -5,7 +5,12 @@ template:
       - trigger: homeassistant
         event: start
       - trigger: time_pattern
-        minutes: /15
+        minutes: /1
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.platform == 'homeassistant' or now().minute % 15 == 0
+             or 765 <= now().hour * 60 + now().minute < 870 }}
     actions:
       - action: nordpool.get_prices_for_date
         data:

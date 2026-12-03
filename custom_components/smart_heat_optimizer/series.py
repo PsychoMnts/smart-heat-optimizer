@@ -153,6 +153,8 @@ def weather_points(rows: list, unit: str) -> tuple[tuple[datetime, float], ...]:
     """Read hourly weather observations and reject invalid temperatures."""
     values = {}
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         start = timestamp(row.get("datetime"))
         temp = celsius(row.get("temperature"), unit)
         if start is not None and temp is not None and -85 <= temp <= 65:
@@ -250,8 +252,10 @@ def make_slots(
     weather: tuple[tuple[datetime, float], ...],
     solar: tuple[Interval, ...],
     extreme: float,
+    *,
+    extend_weather: bool = False,
 ) -> tuple[Slot, ...]:
-    """Stop at a tariff/weather gap instead of silently inventing future data."""
+    """Keep contiguous tariffs and optionally carry weather forward at low confidence."""
     now = now.astimezone(UTC)
     start = now
     end = datetime.fromtimestamp(
@@ -261,11 +265,22 @@ def make_slots(
     price_starts = [entry.start for entry in prices]
     solar_starts = [entry.start for entry in solar]
     result = []
-    for _ in range(200):  # Covers two local calendar days, including the DST fold.
+    last_outside = None
+    last_price_end = max((period.end for period in prices), default=now)
+    while end <= last_price_end:
         price = _mean(prices, price_starts, start, end, complete=True)
         outside = _outside(weather, times, start + (end - start) / 2)
-        if price is None or outside is None:
+        if price is None or (
+            outside is None and (not extend_weather or last_outside is None)
+        ):
             break
+        horizon_hours = (start - now).total_seconds() / 3600
+        confidence = max(0.35, 1 / (1 + horizon_hours / 24))
+        if outside is None:
+            outside = last_outside
+            confidence *= 0.5
+        else:
+            last_outside = outside
         # Treat any extreme price transition within this decision interval conservatively.
         index = max(0, bisect_right(price_starts, start) - 1)
         if any(
@@ -277,7 +292,14 @@ def make_slots(
             price = max(price, extreme)
         pv = _mean(solar, solar_starts, start, end, complete=False)
         result.append(
-            Slot(start, (end - start).total_seconds() / 3600, price, outside, pv)
+            Slot(
+                start,
+                (end - start).total_seconds() / 3600,
+                price,
+                outside,
+                pv,
+                confidence,
+            )
         )
         start, end = end, end + timedelta(seconds=SLOT_SECONDS)
     return tuple(result)
