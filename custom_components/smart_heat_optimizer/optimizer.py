@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import product
+from itertools import pairwise, product
 from statistics import median
 
 from .electricity import ElectricityModel, estimate_kw
@@ -174,7 +174,8 @@ def _actions(
     cheap: float,
     high: float,
     extreme: float,
-    allow_preheat: bool,
+    can_preheat: bool,
+    can_hold_preheat: bool,
 ) -> tuple[tuple[float, ...], ...]:
     timestamp = slot.start.timestamp()
     choices = []
@@ -187,11 +188,21 @@ def _actions(
             choices.append((thermostat.target_for(zone.safety, 1),))
         else:
             options = [comfort]
-            if allow_preheat and slot.price <= cheap:
-                options.append(thermostat.target_for(zone.upper, -1))
+            if can_preheat:
+                upper = thermostat.target_for(zone.upper, -1)
+                options.extend(
+                    (
+                        min(
+                            upper, thermostat.target_for(comfort + thermostat.increment)
+                        ),
+                        upper,
+                    )
+                )
             if slot.price > cheap:
                 options.append(thermostat.target_for(zone.lower, 1))
-            if cheap < slot.price < high and (allow_preheat or target <= comfort):
+            if (can_hold_preheat and target > comfort) or (
+                cheap < slot.price < high and target <= comfort
+            ):
                 options.append(target)
             choices.append(tuple(dict.fromkeys(options)))
     return tuple(choices)
@@ -283,7 +294,16 @@ def optimize(
             baseline, normal, slot, zones, models, plant, 0, "comfort", electric
         )
         candidates = {}
-        next_prices = [future.price for future in slots[index + 1 : index + 17]]
+        upcoming = slots[index + 1 : index + 17]
+        next_prices = [future.price for future in upcoming]
+        peak = next((future for future in upcoming if future.price >= high), None)
+        can_hold_preheat = allow_preheat and slot.price < high and peak is not None
+        # A new boost must be able to end before the first expensive slot.
+        can_preheat = (
+            can_hold_preheat
+            and peak is not None
+            and slot.start.timestamp() + minimum_seconds <= peak.start.timestamp()
+        )
         if next_prices:
             # Give near-future heat savings a value so early preheating survives pruning.
             opportunity = min(
@@ -302,7 +322,8 @@ def optimize(
                 cheap,
                 high,
                 extreme,
-                allow_preheat,
+                can_preheat,
+                can_hold_preheat,
             )
             rooms = tuple(state.air for state in node.states)
             for targets in product(*choices):
@@ -362,7 +383,12 @@ def optimize(
         result = result.parent
     ordered = tuple(reversed(decisions))
     autonomy = _autonomy(initial, zones, models, slots)
-    if allow_preheat and any(item.reason == "preheat" for item in ordered):
+    target_history = (starting, *(item.targets for item in ordered))
+    if allow_preheat and any(
+        current > comfort + 0.01 and current > previous + 0.01
+        for before, after in pairwise(target_history)
+        for previous, current, comfort in zip(before, after, normal, strict=True)
+    ):
         alternative = optimize(
             slots,
             zones,

@@ -114,12 +114,26 @@ def test_optimizer_uses_learned_electricity_in_cost_and_preheat_choice():
     assert pause.targets == (16.0, 16.0)
     assert pause.electricity_kwh == pytest.approx(0.05)
     assert pause.cost == pytest.approx(0.0375)
-    expensive = solve([0.18] * 8 + [0.55] * 12 + [0.20] * 4, electric=learned)
+    expensive = solve(
+        [0.20] * 12 + [0.32] * 12 + [0.20] * 4, electric=learned, minimum=180
+    )
     assert expensive.preheat_savings < 0
     assert all(step.reason != "preheat" for step in expensive.steps)
-    cheap = solve([0.04] * 8 + [0.55] * 12 + [0.20] * 4, electric=learned)
-    assert cheap.preheat_savings > 0
-    assert any(step.reason == "preheat" for step in cheap.steps)
+
+
+def test_preheats_on_a_normal_tariff_before_the_peak_with_three_hour_hold():
+    learned = ElectricityModel((0.2, 1.0, 0, 0, 0, 0), 100, 0.1)
+    plan = solve([0.23] * 12 + [0.84] * 12 + [0.20] * 4, electric=learned, minimum=180)
+    assert plan.preheat_savings > 0
+    assert all(step.targets[0] > ROOMS[0].comfort for step in plan.steps[:12])
+    assert plan.steps[12].targets[0] < ROOMS[0].comfort
+    assert plan.steps[12].slot.start - plan.steps[0].slot.start == timedelta(hours=3)
+
+
+@pytest.mark.parametrize("prices", [[0.04] * 24, [0.04] * 8 + [0.84] * 12])
+def test_no_preheat_without_a_peak_or_when_the_peak_is_too_close(prices):
+    plan = solve(prices, minimum=180)
+    assert all(step.reason != "preheat" for step in plan.steps)
 
 
 def test_three_hour_hold_survives_tariff_fluctuations_and_predicted_cold():
