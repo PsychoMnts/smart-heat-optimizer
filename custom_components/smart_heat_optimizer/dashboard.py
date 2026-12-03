@@ -7,8 +7,8 @@ import voluptuous as vol
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .archive import time_ms
@@ -20,6 +20,7 @@ from .validation import validate
 async def async_setup_dashboard(hass: HomeAssistant) -> None:
     """Expose the module on HA's existing HTTP server and register the read API."""
     websocket_api.async_register_command(hass, dashboard)
+    websocket_api.async_register_command(hass, set_comfort)
     if getattr(hass, "http", None) is not None:
         await hass.http.async_register_static_paths(
             [
@@ -30,6 +31,46 @@ async def async_setup_dashboard(hass: HomeAssistant) -> None:
                 ),
             ]
         )
+
+
+@callback
+def _loaded_entry(hass: HomeAssistant) -> ConfigEntry | None:
+    """Get the integration's single active entry."""
+    return next(
+        (
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.state is ConfigEntryState.LOADED
+        ),
+        None,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_comfort",
+        vol.Required("entity_id"): str,
+        vol.Required("temperature"): vol.Any(int, float),
+    }
+)
+@callback
+def set_comfort(hass: HomeAssistant, connection, msg: dict) -> None:
+    """Save an administrator's selected comfort temperature."""
+    entry = _loaded_entry(hass)
+    if entry is None:
+        connection.send_error(
+            msg["id"], "not_loaded", "Smart Heat Optimizer is niet geladen."
+        )
+        return
+    try:
+        value = entry.runtime_data.async_set_comfort(
+            msg["entity_id"], msg["temperature"]
+        )
+    except ValueError as error:
+        connection.send_error(msg["id"], "invalid_setpoint", str(error))
+        return
+    connection.send_result(msg["id"], {"temperature": value})
 
 
 @websocket_api.websocket_command(
@@ -53,14 +94,7 @@ async def dashboard(hass: HomeAssistant, connection, msg: dict) -> None:
             msg["id"], "unauthorized", "Entity read access is required"
         )
         return
-    entry = next(
-        (
-            entry
-            for entry in hass.config_entries.async_entries(DOMAIN)
-            if entry.state is ConfigEntryState.LOADED
-        ),
-        None,
-    )
+    entry = _loaded_entry(hass)
     if entry is None:
         connection.send_error(
             msg["id"], "not_loaded", "Smart Heat Optimizer is not loaded"
@@ -109,14 +143,21 @@ async def dashboard(hass: HomeAssistant, connection, msg: dict) -> None:
             "name": state.name
             if (state := hass.states.get(zone.entity_id))
             else zone.entity_id,
+            "comfort": zone.comfort,
+            "lower": zone.lower,
+            "upper": zone.upper,
+            "active_target": thermostat.target,
         }
-        for zone in coordinator.zones
+        for zone, thermostat in zip(
+            coordinator.zones, coordinator.source.thermostats(), strict=True
+        )
     ]
     metadata = {
         "zones": zones,
         "anchor": anchor,
         "currency": hass.config.currency,
         "time_zone": hass.config.time_zone,
+        "can_set_comfort": user.is_admin,
     }
     if mode == "comparison":
         bounds = coordinator.history_bounds(now, msg["days"])

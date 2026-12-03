@@ -86,6 +86,8 @@ De minimale vasthoudtijd geldt per zone, ook bij een extreem tarief, herplanning
 3. Maak een leeg dashboard. Open via de bewerkstand **⋮ → Ruwe configuratie-editor** en plak [de complete ApexCharts-configuratie](examples/apexcharts-dashboard.yaml). Je kunt ook alleen de kaart met type `custom:smart-heat-optimizer-dashboard` aan een bestaand dashboard toevoegen.
 4. Houd de planningssensor van Smart Heat Optimizer ingeschakeld. Het dashboard vindt de geconfigureerde zones en sensor-ID zelf.
 
+Onder **Gewenst setpoint per zone** kun je als Home Assistant-beheerder een comforttemperatuur binnen de ingestelde grenzen opslaan. Je ziet er ook het actuele thermostaatsetpoint. De optimizer gebruikt de nieuwe temperatuur bij de volgende planning en houdt de ingestelde vasthoudtijd aan.
+
 **Vandaag en morgen** toont stroomtarieven, verwacht vermogen, energie en per zone temperatuur en comfortgrenzen. Verstreken kwartieren tonen gemeten setpoints waar Recorder voldoende gegevens heeft. De actuele prognose heeft een aparte setpointlijn. Met de knoppen **Dagplanning** en **Deelplanning** open je een vastgelegde versie. Kies **Gisteren**, **Afgelopen 7 dagen** of **Afgelopen 30 dagen** om prognoses naast metingen te leggen. Energie- en kostenbalken voor 7 en 30 dagen tellen uitsluitend kwartieren met gegevens aan beide kanten op. De tabel toont het aantal paren en de fout per kwartier.
 
 Het [dashboard met standaardkaarten](examples/dashboard.yaml) blijft beschikbaar. Voor dat voorbeeld kun je de entiteit-ID’s aanpassen aan je installatie.

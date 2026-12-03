@@ -1,4 +1,5 @@
 const API = "smart_heat_optimizer/history";
+const SET_COMFORT = "smart_heat_optimizer/set_comfort";
 const COLORS = ["#158879", "#ee8041", "#5577bd", "#a46d94"];
 const WINDOWS = [
   ["planning", "Vandaag en morgen"],
@@ -76,12 +77,21 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     style.textContent = `
       :host { display:block; }
       ha-card { padding:18px; margin-bottom:12px; }
+      ha-card[hidden] { display:none; }
       h2 { font-size:1.35rem; margin:0 0 12px; }
       .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-      select,button { background:var(--card-background-color); color:var(--primary-text-color);
+      select,button,input { background:var(--card-background-color); color:var(--primary-text-color);
         border:1px solid var(--divider-color); border-radius:8px; padding:8px 10px;
         font:inherit; }
-      select:focus-visible,button:focus-visible { outline:2px solid var(--primary-color); }
+      select:focus-visible,button:focus-visible,input:focus-visible { outline:2px solid var(--primary-color); }
+      .setpoints { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 220px),1fr));
+        gap:10px 24px; }
+      .setpoint-heading { margin:0 0 10px; font-size:1.05rem; }
+      .zone-label { display:block; font-weight:600; margin-bottom:5px; }
+      .setpoint { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+      .setpoint input { width:5.25rem; box-sizing:border-box; }
+      .setpoint-note { color:var(--secondary-text-color); font-size:.86rem; margin-top:5px; }
+      button:disabled { opacity:.55; }
       .status { margin:12px 0 0; color:var(--secondary-text-color); }
       .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 340px),1fr));
         gap:12px; }
@@ -115,9 +125,16 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     header.append(toolbar, this.status);
     this.archiveInfo = element("div", null, "archive");
     header.append(this.archiveInfo);
+    this.setpoints = element("ha-card");
+    this.setpoints.hidden = true;
+    const setpointTitle = element("h3", "Gewenst setpoint per zone", "setpoint-heading");
+    this.zoneControls = element("div", null, "setpoints");
+    this.setpointFeedback = element("div", null, "setpoint-note");
+    this.setpointFeedback.setAttribute("role", "status");
+    this.setpoints.append(setpointTitle, this.zoneControls, this.setpointFeedback);
     this.summary = element("div");
     this.grid = element("div", null, "grid");
-    this.shadowRoot.replaceChildren(style, header, this.summary, this.grid);
+    this.shadowRoot.replaceChildren(style, header, this.setpoints, this.summary, this.grid);
   }
 
   async refresh() {
@@ -128,9 +145,6 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     const mode = this.mode;
     this.status.textContent = "Gegevens laden…";
     try {
-      if (!customElements.get("apexcharts-card")) {
-        throw new Error("Installeer ApexCharts Card en laad de Lovelace-resource opnieuw.");
-      }
       const payload = await this._hass.callWS({
         type: API,
         ...(mode === "planning" ? {} : { mode: "comparison", days: Number(mode) }),
@@ -152,6 +166,11 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     this.archiveInfo.replaceChildren();
     this.summary.replaceChildren();
     this.grid.replaceChildren();
+    this.renderSetpoints(data);
+    if (!customElements.get("apexcharts-card")) {
+      this.status.textContent = "Installeer ApexCharts Card en laad de Lovelace-resource opnieuw voor de grafieken.";
+      return;
+    }
     if (!data.anchor) {
       this.status.textContent = "Schakel de planningssensor van Smart Heat Optimizer in.";
       return;
@@ -187,6 +206,72 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
       this.planCharts(data);
     } else {
       this.comparisonCharts(data, Number(mode));
+    }
+  }
+
+  renderSetpoints(data) {
+    if (this.zoneControls.contains(this.shadowRoot.activeElement)
+      || this.zoneControls.querySelector('[aria-busy="true"]')) return;
+    const zones = data.zones.filter((zone) => Number.isFinite(zone.comfort));
+    this.setpoints.hidden = zones.length === 0;
+    this.zoneControls.replaceChildren(...zones.map((zone, index) => {
+      const row = element("div");
+      const label = element("label", zone.name, "zone-label");
+      const note = element("div", null, "setpoint-note");
+      const active = Number.isFinite(zone.active_target)
+        ? ` · Thermostaat nu ${number.format(zone.active_target)} °C`
+        : "";
+      note.textContent = `${number.format(zone.lower)}–${number.format(zone.upper)} °C toegestaan${active}`;
+      row.append(label);
+      if (!data.can_set_comfort) {
+        row.append(element("div", `${number.format(zone.comfort)} °C`), note);
+        return row;
+      }
+
+      const form = element("form", null, "setpoint");
+      const input = element("input");
+      input.id = `sho-comfort-${index}`;
+      input.type = "number";
+      input.inputMode = "decimal";
+      input.min = String(zone.lower);
+      input.max = String(zone.upper);
+      input.step = "any";
+      input.required = true;
+      input.value = String(zone.comfort);
+      label.htmlFor = input.id;
+      const save = element("button", "Opslaan");
+      save.type = "submit";
+      form.append(input, element("span", "°C"), save);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        this.saveComfort(zone, form, input, save);
+      });
+      row.append(form, note);
+      return row;
+    }));
+  }
+
+  async saveComfort(zone, form, input, save) {
+    if (save.disabled || !input.reportValidity()) return;
+    const temperature = input.valueAsNumber;
+    form.setAttribute("aria-busy", "true");
+    input.disabled = save.disabled = true;
+    this.setpointFeedback.textContent = `${zone.name} opslaan…`;
+    try {
+      const response = await this._hass.callWS({
+        type: SET_COMFORT,
+        entity_id: zone.id,
+        temperature,
+      });
+      input.value = String(response.temperature);
+      this.setpointFeedback.textContent =
+        `${zone.name} · ${number.format(response.temperature)} °C opgeslagen`;
+      if (!this.pin) this.refresh();
+    } catch (error) {
+      this.setpointFeedback.textContent = error.message || "Het setpoint kon niet worden opgeslagen.";
+    } finally {
+      input.disabled = save.disabled = false;
+      form.removeAttribute("aria-busy");
     }
   }
 

@@ -3,18 +3,20 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant import bootstrap, config_entries, loader
 from homeassistant.core import HomeAssistant, State, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import recorder as recorder_helpers
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
 
 from custom_components.smart_heat_optimizer.const import DEFAULTS, DOMAIN, ZONE_DEFAULTS
 from custom_components.smart_heat_optimizer.coordinator import HeatCoordinator
+from custom_components.smart_heat_optimizer.dashboard import set_comfort
 from custom_components.smart_heat_optimizer.data import DataSource
 from custom_components.smart_heat_optimizer.energy import MeterHistory
 
@@ -70,7 +72,7 @@ def set_prices(hass, price):
     hass.states.async_set("sensor.tariff", str(price), {"data": rows})
 
 
-def create_entry(settings):
+def create_entry(settings, *, state=config_entries.ConfigEntryState.SETUP_IN_PROGRESS):
     from types import MappingProxyType
 
     return config_entries.ConfigEntry(
@@ -82,7 +84,7 @@ def create_entry(settings):
         data=settings,
         options=None,
         unique_id=None,
-        state=config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
+        state=state,
         subentries_data=None,
         discovery_keys=MappingProxyType({}),
     )
@@ -564,3 +566,58 @@ async def test_live_three_hour_lock_has_no_temperature_exception(hass, monkeypat
     )
     await loaded.async_stop()
     assert calls == initial_calls
+
+
+async def test_dashboard_saves_comfort_without_reloading_or_resetting_the_hold(
+    hass, monkeypatch
+):
+    monkeypatch.setattr(DataSource, "async_history", AsyncMock(return_value=[]))
+    entry = create_entry(
+        {**settings(simulation=False), "min_change_minutes": 180},
+        state=config_entries.ConfigEntryState.NOT_LOADED,
+    )
+    await hass.config_entries.async_add(entry)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    coordinator = entry.runtime_data
+    coordinator.models = tuple(replace(p, confidence=0.8) for p in coordinator.priors)
+    commands = setup_entities(hass)
+    await hass.async_block_till_done()
+    assert commands == [("living", 16), ("bath", 16)]
+
+    message = {"id": 1, "entity_id": "climate.living", "temperature": 21.5}
+    anonymous = Mock(user=SimpleNamespace(is_admin=False))
+    with pytest.raises(Unauthorized):
+        set_comfort(hass, anonymous, message)
+
+    admin = Mock(user=SimpleNamespace(is_admin=True))
+    for invalid in (19.9, 22.1, float("nan"), True):
+        set_comfort(hass, admin, {**message, "temperature": invalid})
+        assert admin.send_error.call_args.args[1] == "invalid_setpoint"
+    set_comfort(hass, admin, {**message, "entity_id": "climate.unknown"})
+    assert admin.send_error.call_args.args[1] == "invalid_setpoint"
+    assert coordinator.zones[0].comfort == 21
+
+    before = coordinator.control.unlock(coordinator.zones)
+    signature = coordinator._model_signature()
+    set_comfort(hass, admin, message)
+    admin.send_result.assert_called_once_with(1, {"temperature": 21.5})
+    await hass.async_block_till_done()
+    assert entry.runtime_data is coordinator
+    assert coordinator.control.unlock(coordinator.zones) == before
+    assert coordinator._model_signature() == signature
+    assert coordinator.zones[0].comfort == 21.5
+    assert coordinator.zones[1].comfort == 20
+    assert entry.options["zones"][0]["comfort"] == 21.5
+    assert coordinator.data.plan.steps[0].targets == (16, 16)
+    assert (
+        coordinator.plan_payload(coordinator.data.plan)["zones"][0]["comfort"] == 21.5
+    )
+    assert commands == [("living", 16), ("bath", 16)]
+
+    hass.states.async_remove("sensor.tariff")
+    await hass.async_block_till_done()
+    assert commands == [("living", 16), ("bath", 16)]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.runtime_data.zones[0].comfort == 21.5
+    assert entry.runtime_data.control.unlock(entry.runtime_data.zones) == before
+    assert await hass.config_entries.async_unload(entry.entry_id)

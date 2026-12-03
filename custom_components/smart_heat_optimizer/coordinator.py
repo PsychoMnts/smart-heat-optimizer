@@ -4,7 +4,7 @@ import asyncio
 import logging
 from contextlib import suppress
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from functools import partial
 from itertools import pairwise
@@ -103,6 +103,51 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         self._retry_after = 0.0
         self._explicit_hold = False
         self._closing = False
+
+    @callback
+    def async_set_comfort(self, entity_id: str, temperature: object) -> float:
+        """Save the zone's reference setpoint and replan without reloading control."""
+        index = next(
+            (
+                index
+                for index, zone in enumerate(self.zones)
+                if zone.entity_id == entity_id
+            ),
+            None,
+        )
+        if self._closing or index is None:
+            raise ValueError("Deze zone is niet beschikbaar.")
+        entry = self.config_entry
+        options = dict(entry.options or entry.data)
+        if {**DEFAULTS, **options} != self.settings:
+            raise ValueError(
+                "De integratie is bezig met herladen. Probeer het zo opnieuw."
+            )
+        zone = self.zones[index]
+        value = number(temperature)
+        if value is None or not zone.lower <= value <= zone.upper:
+            raise ValueError(
+                f"Kies een setpoint tussen {zone.lower:g} en {zone.upper:g} °C."
+            )
+        thermostat = self.source.thermostats()[index]
+        if not zone.lower <= thermostat.target_for(value) <= zone.upper:
+            raise ValueError(
+                "De thermostaatstap valt buiten de ingestelde comfortgrenzen."
+            )
+        if value == zone.comfort:
+            return value
+
+        zones = list(self.zones)
+        zones[index] = replace(zone, comfort=value)
+        zone_options = [asdict(zone) for zone in zones]
+        self.hass.config_entries.async_update_entry(
+            entry, options={**options, "zones": zone_options}
+        )
+        self.settings["zones"] = zone_options
+        self.zones = self.source.zones = tuple(zones)
+        self.async_set_updated_data(Result("replanning"))
+        self._async_queue()
+        return value
 
     async def _async_setup(self) -> None:
         payload = await self.store.async_load()
@@ -646,6 +691,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
     async def _fallback(
         self, now: datetime, reason: str, excluded: set[str], *, plan=None
     ) -> Result:
+        plan_zones = self.zones
         if (
             not self.settings["simulation"]
             and not self._closing
@@ -655,16 +701,21 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             manual, _, _ = await self.control.async_inspect(
                 self.zones, live, now.timestamp()
             )
-            targets = comfort_targets(self.zones, live)
+            zones = self.zones
+            targets = comfort_targets(zones, live)
             failed, stale = await self.control.async_apply(
-                self.zones,
+                zones,
                 live,
                 targets,
                 now,
                 self.source.thermostats,
                 excluded=excluded | manual,
                 continue_on_failure=True,
-                blocked=lambda: self._closing or self._hold_state() == "on",
+                blocked=lambda: (
+                    self._closing
+                    or self.zones is not zones
+                    or self._hold_state() == "on"
+                ),
             )
             if stale:
                 self._async_queue()
@@ -674,7 +725,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             self._retry_after = (
                 int(now.timestamp()) // SLOT_SECONDS + 1
             ) * SLOT_SECONDS
-        return Result(reason, plan)
+        return Result(reason, plan if self.zones is plan_zones else None)
 
     async def _async_update_data(self) -> Result:
         now = datetime.now(UTC)
@@ -695,6 +746,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 "Could not update metering or tariff archive", exc_info=True
             )
         overrides = set()
+        zones = self.zones
         try:
             live = self.source.thermostats()
             hold = self._hold_state()
@@ -703,7 +755,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 return Result("manual_override")
             if not self.settings["simulation"]:
                 overrides, pending, lost = await self.control.async_inspect(
-                    self.zones,
+                    zones,
                     live,
                     now.timestamp(),
                     trust_current=self._explicit_hold,
@@ -725,7 +777,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             if any(
                 t.target_for(z.lower, 1) > t.target_for(z.upper, -1)
                 or not z.lower <= t.target_for(z.comfort) <= z.upper
-                for z, t in zip(self.zones, live, strict=True)
+                for z, t in zip(zones, live, strict=True)
             ):
                 return await self._fallback(now, "thermostat_limits", overrides)
             price_id = self.settings["price_entity"]
@@ -755,25 +807,29 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 partial(
                     optimize,
                     slots,
-                    self.zones,
+                    zones,
                     live,
                     model_snapshot,
                     initial,
                     self.plant,
-                    self.control.unlock(self.zones),
+                    self.control.unlock(zones),
                     self.settings,
                     electric,
                     warming,
                 )
             )
+            if self.zones is not zones:
+                return Result("replanning")
             await self._async_archive_plan(plan, datetime.now(UTC))
+            if self.zones is not zones:
+                return Result("replanning")
             if self.settings["simulation"]:
                 if self.source.meters:
                     first = plan.steps[0]
                     rooms = tuple(t.current for t in live)
                     targets = tuple(t.target for t in live)
                     demand, _ = thermostat_load(
-                        self.zones, rooms, targets, self.plant.source_zone
+                        zones, rooms, targets, self.plant.source_zone
                     )
                     _, _, base = self.plant.output(demand, first.slot.outside)
                     measured_plan_kw = estimate_kw(
@@ -789,7 +845,11 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     await self._async_record_prediction(
                         first, targets, measured_plan_kw * first.slot.hours
                     )
-                return Result("simulation", plan)
+                return (
+                    Result("simulation", plan)
+                    if self.zones is zones
+                    else Result("replanning")
+                )
             if now.timestamp() < self._retry_after:
                 return await self._fallback(now, "actuation_error", overrides)
             if any(model.confidence < MIN_CONFIDENCE for model in model_snapshot):
@@ -812,17 +872,20 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             if any(t.current is None or not t.writable for t in refreshed):
                 return await self._fallback(current, "missing_thermostat", overrides)
             failed, stale = await self.control.async_apply(
-                self.zones,
+                zones,
                 live,
                 first.targets,
                 current,
                 self.source.thermostats,
                 blocked=lambda: (
                     self._closing
+                    or self.zones is not zones
                     or self._hold_state() != "off"
                     or self.hass.states.get(price_id) is not price_state
                 ),
             )
+            if self.zones is not zones:
+                return Result("replanning")
             if failed:
                 return await self._fallback(current, "actuation_error", overrides)
             if stale:
@@ -831,7 +894,11 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             await self._async_record_prediction(
                 first, first.targets, first.electricity_kwh
             )
-            return Result(first.reason, plan)
+            return (
+                Result(first.reason, plan)
+                if self.zones is zones
+                else Result("replanning")
+            )
         except MissingData as error:
             return await self._fallback(now, str(error), overrides)
         except Exception:
