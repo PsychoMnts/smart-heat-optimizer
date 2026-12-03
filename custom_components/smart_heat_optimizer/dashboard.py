@@ -146,7 +146,14 @@ async def dashboard(hass: HomeAssistant, connection, msg: dict) -> None:
     prices = quarter_prices(
         coordinator.source.prices(now), int(today.timestamp()), int(end.timestamp())
     )
-    # Historical rows fill past slots; live projections take precedence from the current slot.
+    current_slot = int(now.timestamp()) // SLOT_SECONDS * SLOT_SECONDS
+    observed = (
+        await job(archive.observed_setpoints, int(today.timestamp()), current_slot)
+        if coordinator.archive_ready
+        else {}
+    )
+    # Historical projections remain accessible in the pinned view. Keep the
+    # current setpoint series limited to a single live solve plus observed history.
     rows = {
         int(tick) * 1000: {
             "start_ms": int(tick) * 1000,
@@ -168,7 +175,9 @@ async def dashboard(hass: HomeAssistant, connection, msg: dict) -> None:
                 "zones": {
                     zone["id"]: {
                         "temperature": received,
-                        "target": target,
+                        "target": target
+                        if source is live and step["end_ms"] > time_ms(now)
+                        else None,
                         "lower": zone["lower"],
                         "upper": zone["upper"],
                     }
@@ -177,6 +186,17 @@ async def dashboard(hass: HomeAssistant, connection, msg: dict) -> None:
                     )
                 },
             }
+    for tick, targets in observed.items():
+        row = rows.setdefault(
+            tick * 1000,
+            {
+                "start_ms": tick * 1000,
+                "end_ms": (tick + SLOT_SECONDS) * 1000,
+                "zones": {},
+            },
+        )
+        for zone_id, target in targets.items():
+            row["zones"].setdefault(zone_id, {})["actual_target"] = target
     connection.send_result(
         msg["id"],
         {
@@ -191,5 +211,7 @@ async def dashboard(hass: HomeAssistant, connection, msg: dict) -> None:
                 if run
             ],
             "forecast_steps": len(live["steps"]) if live else 0,
+            "simulation": coordinator.settings["simulation"],
+            "min_change_minutes": coordinator.settings["min_change_minutes"],
         },
     )

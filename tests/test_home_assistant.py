@@ -239,7 +239,7 @@ async def test_live_events_manual_override_fallback_and_persistence(hass, monkey
     set_thermostat(hass, "bath", 22, current=20)
     await hass.async_block_till_done()
     assert coordinator.data.reason == "manual_override"
-    assert calls[-1] == ("living", 21)
+    assert calls == [("living", 16), ("bath", 16)]
     assert hass.states.get("climate.bath").attributes["temperature"] == 22
 
     await coordinator.async_stop()
@@ -278,7 +278,7 @@ async def test_simulation_and_partial_actuation_failure(hass, monkeypatch):
     live.models = tuple(replace(p, confidence=0.8) for p in live.priors)
     await live.async_config_entry_first_refresh()
     assert live.data.reason == "actuation_error"
-    assert calls == [16.0, 21.0]
+    assert calls == [16.0]
 
     hass.states.async_remove("sensor.tariff")
     await live.async_refresh()
@@ -306,7 +306,7 @@ async def test_tariff_event_and_lost_acknowledgement(hass, monkeypatch):
     coordinator.control.records["climate.bath"]["at"] -= 91
     set_prices(hass, 0.76)
     await hass.async_block_till_done()
-    assert calls == [16, 21]
+    assert calls == [16]
     assert hass.states.get("climate.bath").attributes["temperature"] == 20
     await coordinator.async_stop()
 
@@ -530,3 +530,38 @@ async def test_tomorrow_cost_requires_full_local_day(hass, monkeypatch, day, slo
     coordinator.data = Result("simulation", Plan(steps, 0, 0, (0, 0)))
     assert entity.native_value == pytest.approx(slots * 0.2)
     await coordinator.async_shutdown()
+
+
+async def test_live_three_hour_lock_preserves_setpoints_and_permits_one_safety_raise(
+    hass, monkeypatch
+):
+    monkeypatch.setattr(DataSource, "async_history", AsyncMock(return_value=[]))
+    calls = setup_entities(hass)
+    entry = create_entry({**settings(simulation=False), "min_change_minutes": 180})
+    coordinator = HeatCoordinator(hass, entry)
+    coordinator.models = tuple(replace(p, confidence=0.8) for p in coordinator.priors)
+    await coordinator.async_config_entry_first_refresh()
+    assert calls == [("living", 16), ("bath", 16)]
+
+    hass.states.async_remove("sensor.tariff")
+    await coordinator.async_refresh()
+    assert coordinator.data.reason == "missing_prices"
+    assert len(calls) == 2
+
+    set_thermostat(hass, "bath", 16, current=15.9)
+    await coordinator.async_refresh()
+    assert calls == [("living", 16), ("bath", 16), ("bath", 20)]
+
+    set_prices(hass, 0.84)
+    await coordinator.async_refresh()
+    assert len(calls) == 3
+    await coordinator.async_stop()
+
+    loaded = HeatCoordinator(hass, entry)
+    await loaded._async_setup()
+    deadlines = loaded.control.unlock(loaded.zones)
+    assert all(
+        deadline > datetime.now(UTC).timestamp() + 10700 for deadline in deadlines
+    )
+    await loaded.async_stop()
+    assert len(calls) == 3

@@ -123,6 +123,17 @@ class Archive:
                 for tick_ms, price in _decode(data)["tariffs"]
             }
 
+    def observed_setpoints(self, start: int, end: int) -> dict[int, dict]:
+        """Get stable, recorded setpoints for the elapsed part of today's chart."""
+        with self._connection() as db:
+            return {
+                tick: _decode(data).get("targets", {})
+                for tick, data in db.execute(
+                    "SELECT tick,payload FROM observations WHERE tick>=? AND tick<?",
+                    (start, end),
+                )
+            }
+
     def latest_actual(self) -> int | None:
         with self._connection() as db:
             return db.execute("SELECT MAX(tick) FROM observations").fetchone()[0]

@@ -34,6 +34,10 @@ class Control:
     def matches(first: float | None, second: float | None) -> bool:
         return first is not None and second is not None and abs(first - second) < 0.06
 
+    @staticmethod
+    def _last_change(record: dict) -> float:
+        return max(number(record.get("at")) or 0, number(record.get("hold_at")) or 0)
+
     async def async_inspect(
         self,
         zones: tuple[Zone, ...],
@@ -62,10 +66,14 @@ class Control:
             matching = self.matches(thermostat.target, expected)
             if record.get("awaiting") and matching:
                 record.pop("awaiting")
+                record["hold_at"] = max(self._last_change(record), now)
                 dirty = True
             if not matching:
                 if trust_current:
-                    self.records[entity_id] = {"expected": thermostat.target}
+                    self.records[entity_id] = {
+                        "expected": thermostat.target,
+                        "hold_at": now,
+                    }
                     dirty = True
                     continue
                 was_pending = record.get("awaiting") and self.matches(
@@ -80,6 +88,7 @@ class Control:
                         awaiting=False,
                         at=0,
                         owned=bool(record.get("before_owned")),
+                        emergency=bool(record.get("before_emergency")),
                     )
                     dirty = True
                     lost = True
@@ -88,6 +97,7 @@ class Control:
                     self.records[entity_id] = {
                         "expected": thermostat.target,
                         "override_until": expiry,
+                        "hold_at": now,
                     }
                     dirty = True
             if now < expiry:
@@ -116,7 +126,7 @@ class Control:
         """Return persisted thermostat change deadlines."""
         interval = self.settings["min_change_minutes"] * 60
         return tuple(
-            (number(self.records.get(zone.entity_id, {}).get("at")) or 0) + interval
+            self._last_change(self.records.get(zone.entity_id, {})) + interval
             for zone in zones
         )
 
@@ -130,7 +140,7 @@ class Control:
         *,
         excluded: set[str] = frozenset(),
         owned_only: bool = False,
-        bypass: bool = False,
+        emergency_zones: frozenset[str] = frozenset(),
         blocked=None,
         continue_on_failure: bool = False,
     ) -> tuple[bool, bool]:
@@ -161,17 +171,18 @@ class Control:
                     old["owned"] = False
                     await self.store.async_save(deepcopy(self.payload))
                 continue
-            if (
-                not bypass
-                and now.timestamp()
-                < (number(old.get("at")) or 0)
-                + self.settings["min_change_minutes"] * 60
-            ):
+            emergency = entity_id in emergency_zones and target > live.target
+            if now.timestamp() < self._last_change(old) + self.settings[
+                "min_change_minutes"
+            ] * 60 and (not emergency or old.get("emergency")):
                 continue
             self.records[entity_id] = {
                 "expected": target,
                 "before": live.target,
                 "before_owned": bool(old.get("owned")),
+                "before_emergency": bool(old.get("emergency")),
+                "hold_at": self._last_change(old),
+                "emergency": emergency,
                 "at": now.timestamp(),
                 "awaiting": True,
                 "owned": not self.matches(target, live.target_for(zone.comfort)),

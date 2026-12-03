@@ -177,6 +177,10 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
         button.addEventListener("click", () => this.pinned(data, pin));
         this.archiveInfo.append(button);
       }
+      if (data.min_change_minutes != null) {
+        this.status.textContent += ` · Minimaal ${data.min_change_minutes} min per zone`;
+      }
+      if (data.simulation) this.status.textContent += " · Simulatie";
       if (!data.forecast_steps) {
         this.status.textContent += " · Geen actuele prognose";
       }
@@ -207,7 +211,7 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
       });
       this.status.textContent = `${run.kind === "day_ahead_partial" ? "Deelplanning" : "Dagplanning"} ${run.day} · vastgelegd ${formatter.format(run.created_ms)}`;
       this.planCharts({
-        ...context, zones: run.zones, rows, tomorrow_ms: null,
+        ...context, zones: run.zones, rows, tomorrow_ms: null, archived: true,
         start_ms: rows[0].start_ms, end_ms: rows.at(-1).end_ms,
       });
     } catch (error) {
@@ -234,10 +238,10 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
         xaxis: { type: "datetime", labels: { formatter: formatTick } },
         tooltip: { x: { formatter: (timestamp) => formatTick(null, timestamp) } },
       },
-      series: definitions.map(([name, unit, points, type = "line"], index) => ({
+      series: definitions.map(([name, unit, points, type = "line", curve = "straight"], index) => ({
         entity: data.anchor, name, unit, type,
         color: COLORS[index % COLORS.length],
-        ...(type === "line" ? { curve: "straight", stroke_width: 2, extend_to: false } : {}),
+        ...(type === "line" ? { curve, stroke_width: 2, extend_to: false } : {}),
         data_generator: `return ${JSON.stringify(points)};`,
         show: { legend_value: false },
       })),
@@ -262,7 +266,10 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
       const point = (key, time) => seriesPoints(rows, (row) => row.zones[zone.id]?.[key], time);
       this.chart(data, zone.name, [
         ["Voorspelde temperatuur", "°C", point("temperature", "end_ms")],
-        ["Gepland setpoint", "°C", point("target")],
+        [data.archived ? "Gearchiveerd setpoint" : "Gepland setpoint", "°C", point("target"), "line", "stepline"],
+        ...(!data.archived && rows.some((row) => row.zones[zone.id]?.actual_target != null)
+          ? [["Gemeten setpoint", "°C", point("actual_target"), "line", "stepline"]]
+          : []),
         ["Ondergrens comfort", "°C", point("lower")],
         ["Bovengrens comfort", "°C", point("upper")],
       ]);

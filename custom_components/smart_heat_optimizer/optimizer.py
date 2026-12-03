@@ -190,7 +190,7 @@ def _actions(
             if thermostat_signal(state.air, reduced) > 0:
                 reduced = comfort
                 suppress = False
-            choices.append((reduced,))
+            choices.append((target if timestamp < unlock else reduced,))
         elif timestamp < unlock:
             choices.append((target,))
         else:
@@ -203,6 +203,19 @@ def _actions(
                 options.append(target)
             choices.append(tuple(dict.fromkeys(options)))
     return tuple(choices), suppress
+
+
+def _held_targets(
+    node: Node, slot: Slot, targets: tuple[float, ...]
+) -> tuple[float, ...]:
+    """Apply the same per-zone lock to a predicted safety recovery."""
+    timestamp = slot.start.timestamp()
+    return tuple(
+        current if timestamp < unlocked else requested
+        for current, unlocked, requested in zip(
+            node.targets, node.unlock, targets, strict=True
+        )
+    )
 
 
 def _heuristic(
@@ -321,11 +334,16 @@ def optimize(
                 recovery = recovery_targets(
                     zones, thermostats, plant.source_zone, rooms
                 )
-                choices = tuple((target,) for target in recovery)
+                choices = tuple(
+                    (target,) for target in _held_targets(node, slot, recovery)
+                )
             for targets in product(*choices):
                 if urgent:
                     reason = "safety"
-                elif suppress:
+                elif suppress and all(
+                    thermostat_signal(room, target) == 0
+                    for room, target in zip(rooms, targets, strict=True)
+                ):
                     reason = "extreme_pause"
                 elif any(
                     target > comfort + 0.01
@@ -358,9 +376,14 @@ def optimize(
                     )
                 )
                 if safety_risk and not urgent:
+                    recovery = _held_targets(
+                        node,
+                        slot,
+                        recovery_targets(zones, thermostats, plant.source_zone, rooms),
+                    )
                     trial = _transition(
                         node,
-                        recovery_targets(zones, thermostats, plant.source_zone, rooms),
+                        recovery,
                         slot,
                         zones,
                         models,
@@ -372,7 +395,7 @@ def optimize(
                 key = (
                     trial.targets,
                     tuple(
-                        max(0, round((until - slot.start.timestamp()) / 60))
+                        max(0, round(until - slot.start.timestamp(), 3))
                         for until in trial.unlock
                     ),
                     tuple(

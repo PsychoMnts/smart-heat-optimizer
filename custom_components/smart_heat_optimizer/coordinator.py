@@ -555,9 +555,13 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
             celsius(attrs.get("current_temperature"), self.source.unit)
             for attrs in (before, after)
         )
-        guard = zone.safety + SAFETY_MARGIN
         if (past is None) != (now is None) or (
-            past is not None and now is not None and (past <= guard) != (now <= guard)
+            past is not None
+            and now is not None
+            and any(
+                (past <= guard) != (now <= guard)
+                for guard in (zone.safety, zone.safety + SAFETY_MARGIN)
+            )
         ):
             self._async_queue()
 
@@ -659,7 +663,15 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 self.zones, live, now.timestamp()
             )
             targets = comfort_targets(self.zones, live)
-            if reason == "safety" and all(
+            cold = frozenset(
+                zone.entity_id
+                for zone, thermostat in zip(self.zones, live, strict=True)
+                if thermostat.writable
+                and thermostat.current is not None
+                and thermostat.current <= zone.safety
+            )
+            source_zone = self.plant.source_zone
+            if (reason == "safety" or cold) and all(
                 thermostat.current is not None for thermostat in live
             ):
                 targets = recovery_targets(
@@ -668,6 +680,9 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                     self.plant.source_zone,
                     tuple(thermostat.current for thermostat in live),
                 )
+            emergency = cold
+            if cold and source_zone is not None:
+                emergency |= {self.zones[source_zone].entity_id}
             failed, stale = await self.control.async_apply(
                 self.zones,
                 live,
@@ -675,7 +690,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 now,
                 self.source.thermostats,
                 excluded=excluded | manual,
-                bypass=True,
+                emergency_zones=emergency,
                 continue_on_failure=True,
                 blocked=lambda: self._closing or self._hold_state() == "on",
             )
@@ -835,7 +850,6 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 first.targets,
                 current,
                 self.source.thermostats,
-                bypass=first.reason in ("extreme_pause", "safety"),
                 blocked=lambda: (
                     self._closing
                     or self._hold_state() != "off"
@@ -899,7 +913,6 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 self.source.thermostats,
                 excluded=overrides,
                 owned_only=True,
-                bypass=True,
                 continue_on_failure=True,
                 blocked=lambda: self._hold_state() == "on",
             )

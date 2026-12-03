@@ -1,5 +1,6 @@
 """Joint planning and heat-flow regression tests."""
 
+import itertools
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -32,6 +33,7 @@ def solve(
     unlock=(0, 0),
     plant=PLANT,
     electric=None,
+    minimum=30,
 ):
     slots = tuple(
         Slot(START + timedelta(minutes=15 * idx), 0.25, cost, outside, pv)
@@ -50,13 +52,13 @@ def solve(
         tuple(ThermalState(value, value) for value in air),
         plant,
         unlock,
-        DEFAULTS,
+        {**DEFAULTS, "min_change_minutes": minimum},
         electric,
     )
 
 
-def test_extreme_price_pauses_both_zones_even_when_locked():
-    plan = solve([0.75], unlock=(START.timestamp() + 1800,) * 2)
+def test_extreme_price_pauses_both_zones_after_unlock():
+    plan = solve([0.75])
     assert plan.steps[0].reason == "extreme_pause"
     assert plan.steps[0].targets == (16.0, 16.0)
     assert plan.steps[0].electricity_kwh == 0
@@ -120,3 +122,26 @@ def test_optimizer_uses_learned_electricity_in_cost_and_preheat_choice():
     cheap = solve([0.04] * 8 + [0.55] * 12 + [0.20] * 4, electric=learned)
     assert cheap.preheat_savings > 0
     assert any(step.reason == "preheat" for step in cheap.steps)
+
+
+def test_three_hour_hold_survives_tariff_fluctuations_and_predicted_cold():
+    plan = solve(
+        [0.85, 0.04, 0.46, 0.20] * 16,
+        outside=0,
+        minimum=180,
+        unlock=(START.timestamp() + 5400, START.timestamp() + 10800),
+    )
+    for index, initial in enumerate((21, 20)):
+        changes = []
+        previous = initial
+        for item in plan.steps:
+            target = item.targets[index]
+            if target != previous:
+                changes.append(item.slot.start)
+                previous = target
+        limit = (90, 180)[index]
+        assert not changes or changes[0] >= START + timedelta(minutes=limit)
+        assert all(
+            (second - first).total_seconds() >= 10800
+            for first, second in itertools.pairwise(changes)
+        )
