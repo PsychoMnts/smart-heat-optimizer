@@ -824,6 +824,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
         return state.state if state and state.state in ("on", "off") else "unavailable"
 
     async def _async_train(self, now: datetime, force: bool = False) -> None:
+        failure_status = "recorder_error"
         try:
             start = now - timedelta(days=self.settings["training_days"])
             cutoff = int(start.timestamp())
@@ -833,6 +834,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 rows = await self.source.async_history(
                     now, max(start, self._history_end - timedelta(hours=1))
                 )
+            failure_status = "training_error"
             merged = {
                 sample.timestamp: sample
                 for sample in self.history
@@ -876,6 +878,7 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 if electric is not None:
                     self.payload["electric_model"] = asdict(electric)
                     self.payload["aux_scope"] = list(self.source.auxiliary_meter or ())
+            failure_status = "training_storage_error"
             self.payload["training"] = self.training_reports
             await self.store.async_save(deepcopy(self.payload))
             if self.archive_ready:
@@ -889,11 +892,13 @@ class HeatCoordinator(DataUpdateCoordinator[Result]):
                 )
             if models != previous or electric != previous_electric:
                 self._async_queue()
-        except Exception:
+        except Exception as error:
+            if failure_status == "recorder_error" and isinstance(error, TimeoutError):
+                failure_status = "recorder_timeout"
             self.training_reports = {
                 key: {
                     **self.training_reports.get(key, {}),
-                    "status": "training_error",
+                    "status": failure_status,
                     "last_checked": now.timestamp(),
                 }
                 for key in (*(zone.entity_id for zone in self.zones), "electricity")

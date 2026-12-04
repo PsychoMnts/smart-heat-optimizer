@@ -39,7 +39,10 @@ const TRAINING_STATES = {
   insufficient_history: "Te weinig bruikbare historie",
   insufficient_variation: "Te weinig afwisseling tussen verwarmen en afkoelen",
   no_meter: "Geen elektriciteitsmeter gekoppeld",
-  training_error: "Recorder of training gaf een fout",
+  recorder_error: "Recorder-historie kon niet worden verwerkt. Zie het integratielogboek.",
+  recorder_timeout: "Recorder-historie ophalen duurde te lang.",
+  training_error: "De modeltraining gaf een fout. Zie het integratielogboek.",
+  training_storage_error: "De trainingsresultaten konden niet worden opgeslagen.",
 };
 const PARAMETERS = [
   ["loss", "Warmteverlies", "kW/K"], ["air_capacity", "Snelle thermische capaciteit", "kWh/K"],
@@ -385,6 +388,7 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
         ["Modelbetrouwbaarheid", showNumber((report.confidence ?? params?.confidence ?? 0) * 100, "%")],
         ["Samples in actief model", showNumber(report.samples ?? params?.samples)],
         ["Bruikbaar / afgekeurd / nieuw", `${showNumber(report.usable)} / ${showNumber(report.rejected)} / ${showNumber(report.new_samples)}`],
+        ["Laatste controle", when(report.last_checked)],
         ["Laatste training", when(report.last_training)],
         ["Laatste aanvaarde training", when(report.last_accepted)],
         ["RMSE op validatiedata", showNumber(report.rmse ?? params?.error, params ? "°C" : "kW")],

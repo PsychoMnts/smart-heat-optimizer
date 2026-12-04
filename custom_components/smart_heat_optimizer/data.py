@@ -87,7 +87,8 @@ def outside_temperature(state: State | None, unit: str) -> float | None:
     if state is None or state.state in ("unknown", "unavailable"):
         return None
     attrs = state.attributes
-    if state.domain == "weather":
+    # Recorder states expose the entity ID but may omit the derived domain.
+    if state.entity_id.startswith("weather."):
         result = celsius(attrs.get("temperature"), attrs.get("temperature_unit", unit))
     else:
         result = celsius(state.state, attrs.get("unit_of_measurement", unit))

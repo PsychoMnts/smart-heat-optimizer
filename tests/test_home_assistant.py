@@ -801,3 +801,53 @@ async def test_history_api_reads_models_and_overlays_measurements_on_immutable_r
     payload = connection.send_result.call_args.args[1]
     assert payload["quality_series"][0]["energy"]["percent"] == -50
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("outdoor", ["weather.local", "sensor.outdoor_temperature"])
+async def test_training_reads_real_recorder_outdoor_states(hass, outdoor):
+    from homeassistant.helpers.recorder import get_instance
+
+    config = settings()
+    if outdoor.startswith("sensor."):
+        config["outdoor_entity"] = outdoor
+        hass.states.async_set(outdoor, "5", {"unit_of_measurement": "°C"})
+    else:
+        hass.states.async_set(
+            outdoor, "cloudy", {"temperature": 5, "temperature_unit": "°C"}
+        )
+    set_thermostat(hass, "living", 21)
+    set_thermostat(hass, "bath", 20, current=20)
+    await hass.async_block_till_done()
+    await get_instance(hass).async_block_till_done()
+
+    coordinator = HeatCoordinator(hass, create_entry(config))
+    await coordinator._async_setup()
+    now = datetime.now(UTC) + timedelta(hours=2)
+    await coordinator._async_train(now)
+    for zone in coordinator.zones:
+        report = coordinator.training_reports[zone.entity_id]
+        assert report["status"] == "insufficient_history"
+        assert report["usable"] > 0
+    assert coordinator.training_reports["electricity"]["status"] == "no_meter"
+    await coordinator.async_stop()
+
+
+async def test_training_distinguishes_recorder_timeout_from_missing_samples(
+    hass, monkeypatch
+):
+    coordinator = HeatCoordinator(hass, create_entry(settings()))
+    await coordinator._async_setup()
+    now = datetime.now(UTC)
+    history = AsyncMock(side_effect=[TimeoutError(), []])
+    monkeypatch.setattr(coordinator.source, "async_history", history)
+
+    await coordinator._async_train(now)
+    failed = coordinator.training_reports["climate.living"]
+    assert failed["status"] == "recorder_timeout"
+    assert failed["last_checked"] == now.timestamp()
+
+    await coordinator._async_train(now + timedelta(hours=1))
+    recovered = coordinator.training_reports["climate.living"]
+    assert recovered["status"] == "insufficient_history"
+    assert recovered["usable"] == 0
+    await coordinator.async_stop()
