@@ -117,6 +117,7 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     this.request = 0;
     this.learningOpen = new Set();
     this.chartGroup = `sho-${++nextDashboard}`;
+    this.addEventListener("sho-chart-range", (event) => this.syncChartRange(event));
   }
 
   setConfig(config) {
@@ -572,7 +573,26 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     this.grid?.replaceChildren();
   }
 
+  syncChartRange({ detail: { source, xaxis } }) {
+    if (!this.charts.includes(source) || !Number.isFinite(xaxis?.min)
+      || !Number.isFinite(xaxis?.max) || xaxis.min >= xaxis.max) return;
+    for (const id of this.charts) {
+      if (id === source) continue;
+      const chart = globalThis.ApexCharts?.getChartByID?.(id);
+      chart?.updateOptions({ xaxis: { min: xaxis.min, max: xaxis.max } }, false, false, false);
+    }
+  }
+
   chart(data, title, definitions, container = this.grid) {
+    const series = definitions.map((definition, index) => ({ definition, index }))
+      .filter(({ definition }) => definition[2].some(([, value]) => Number.isFinite(value)));
+    if (!series.length) {
+      const empty = element("ha-card");
+      empty.append(element("h3", title, "setpoint-heading"),
+        element("p", "Geen gegevens voor deze periode.", "status"));
+      container.append(empty);
+      return;
+    }
     const chart = document.createElement("apexcharts-card");
     const startMinute = Math.floor(data.start_ms / 60_000);
     const span = Math.ceil(data.end_ms / 60_000) - startMinute;
@@ -583,6 +603,17 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
     }).format(timestamp)`;
     const formatter = (args) => `EVAL:function(${args}) {
       return Number.isFinite(timestamp) ? ${tickFormat} : "";
+    }`;
+    // ApexCharts Card broadcasts complete series updates to native chart groups.
+    // Send only the visible time range when the user zooms, pans or resets.
+    const dispatchRange = `chart.el.dispatchEvent(new CustomEvent("sho-chart-range", {
+      bubbles: true, composed: true, detail: { source: ${JSON.stringify(id)}, xaxis }
+    }));`;
+    const syncRange = `EVAL:function(chart, { xaxis }) { ${dispatchRange} }`;
+    const resetRange = `EVAL:function(chart) {
+      const xaxis = { min: ${data.start_ms}, max: ${data.end_ms} };
+      ${dispatchRange}
+      return { xaxis };
     }`;
     const annotations = [];
     for (const row of data.rows || []) {
@@ -603,16 +634,20 @@ class SmartHeatOptimizerDashboard extends HTMLElement {
       span: { start: "minute", offset: `${offset}min` },
       apex_config: {
         chart: {
-          id, group: this.chartGroup,
+          id,
           height: 245, animations: { enabled: false },
+          zoom: { enabled: true, type: "x", allowMouseWheelZoom: false },
+          toolbar: { show: true, tools: { download: false, selection: false } },
+          events: { zoomed: syncRange, scrolled: syncRange, beforeResetZoom: resetRange },
         },
         annotations: { xaxis: annotations },
+        noData: { text: "Geen gegevens beschikbaar" },
         legend: { show: true },
         yaxis: { labels: { minWidth: 49 } },
         xaxis: { type: "datetime", labels: { formatter: formatter("value, timestamp") } },
         tooltip: { x: { formatter: formatter("timestamp") } },
       },
-      series: definitions.map(([name, unit, points, type = "line", curve = "straight"], index) => ({
+      series: series.map(({ definition: [name, unit, points, type = "line", curve = "straight"], index }) => ({
         entity: data.anchor, name, unit, type,
         color: COLORS[index % COLORS.length],
         ...(type === "line" ? { curve, stroke_width: 2, extend_to: false } : {}),
